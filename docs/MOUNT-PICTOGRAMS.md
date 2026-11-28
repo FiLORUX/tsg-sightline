@@ -17,13 +17,25 @@
 
 An older `handheld` position or legacy `type: hand` opens as **Handheld**. Explicit RF and cabled settings are retained. A missing transport value opens as **Unassigned**.
 
+## Pedestal
+
+| Where | What Sightline shows |
+| --- | --- |
+| **Mounts**, **Rig template** and the plan legend | **Pedestal**, the category for a studio pedestal. The camera list also uses this name when the position has no coverage label. |
+| **Support system** on a newly placed pedestal | **Vinten HP 419 I**, the default named model. Select **Unspecified / custom** if the installed model is unknown. |
+| Local project file | `mount: "ped"` identifies the category. `grip.system: "vinten-hp419"` identifies the model. |
+
+Opening an older project preserves its recorded support. A pedestal with no saved model opens as unspecified. A position saved with `vinten-osprey` retains its **Vinten Osprey Plus pedestal** entry. Placing a new pedestal in the same project uses the HP 419 I default.
+
+The steering ring and three rounded wheel housings identify the HP 419 I in the pictogram. The footprint uses nominal dimensions. For clearance checks, use the drawing for the installed base and wheel configuration. [Science Museum Group collection record](https://collection.sciencemuseumgroup.org.uk/objects/co8356226/vinten-hp-419-i-television-camera-pedestal)
+
 ## Reading the symbols
 
 - Version 03 uses 64 × 48 filled elevation silhouettes, negative-space counters, shared payload geometry, complete labels and a high-contrast monochrome selected state. The editable registry is `assets/rig-pictograms-03.json`; the single-file app embeds the same registry.
 - The plan and its legend use oriented plan-view schematic glyphs. Neutral linework improves contrast on CAD and in monochrome output. Camera numbers, RF and alternate-position state remain annotations; metric footprint and optical frustum remain independent.
 - A wheeled tripod dolly is not a pulley. The stable mount IDs and all project coordinates, camera profiles, scale, optical calculations and share formats remain unchanged.
 
-The palette has one **Pedestal** template and one Jimmy Jib Triangle template. The pedestal symbol depicts the Vinten HP 419 I, the default model under **Support system**. The jib silhouette shows the stayed Extreme configuration. The generic telescopic crane serves all telescopic boom presets. These three rigs and Steadicam use a separately drawn optical-size variant in the camera list.
+The palette has one **Pedestal** template and one Jimmy Jib Triangle template. The pedestal symbol depicts the Vinten HP 419 I, the default model under **Support system**. The jib silhouette shows the stayed Extreme configuration. The generic telescopic crane serves all telescopic boom presets. Pedestal, Jimmy Jib Triangle, the telescopic crane and Steadicam use a separately drawn optical-size variant in the camera list.
 
 Handheld shows an ENG operator head-on. The camera rests on the operator’s right shoulder (the viewer’s left). The eyecup meets the right eye and the lens sits inside the rectangular zoom hood. [Sony PXW-X500](https://pro.sony/s3/cms-static-content/uploadfile/15/1237493135315.pdf) · [Canon CJ20ex5B](https://www.usa.canon.com/shop/p/cj20ex5b-iase-t)
 
