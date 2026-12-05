@@ -5810,7 +5810,7 @@
     }
     for (const node of clone.querySelectorAll('[data-role]')) node.removeAttribute('style');
     // The lettering's origin travels with the file, as the data's licence asks.
-    clone.insertBefore(document.createComment(' Sheet lettering: Hershey Simplex Roman, after Dr. A. V. Hershey, U. S. National Bureau of Standards (NBS). '), clone.firstChild);
+    clone.insertBefore(document.createComment(' Sheet lettering: Hershey Simplex Roman, after Dr. A. V. Hershey, U. S. National Bureau of Standards (NBS); data format by James Hurt, Cognition, Inc. '), clone.firstChild);
     return new XMLSerializer().serializeToString(clone);
   }
 

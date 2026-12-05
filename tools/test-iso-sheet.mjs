@@ -367,7 +367,7 @@ try {
   assert.match(svg, /viewBox="0 0 841 594"/);
   assert.match(svg, /aria-label="1:200 · REF\. SPAN"/, 'Scale field holds the ratio under its caption');
   assert.match(svg, /clip-path="url\(#drawing-clip\)"/, 'coverage clipped to the drawing');
-  assert.match(svg, /^<svg[^>]*><!-- Sheet lettering: Hershey Simplex Roman, after Dr\. A\. V\. Hershey, U\. S\. National Bureau of Standards \(NBS\)\. -->/, 'the file credits the lettering');
+  assert.match(svg, /^<svg[^>]*><!-- Sheet lettering: Hershey Simplex Roman, after Dr\. A\. V\. Hershey, U\. S\. National Bureau of Standards \(NBS\); data format by James Hurt, Cognition, Inc\. -->/, 'the file credits the lettering');
   const furnitureText = await page.evaluate((text) => {
     const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
     return ['layer-sheet', 'layer-scalebar', 'layer-titleblock'].map((id) => doc.getElementById(id).querySelectorAll('text').length);
