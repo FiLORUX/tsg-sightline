@@ -373,6 +373,8 @@
       </defs>
       <g id="viewport">
         <g id="layer-paper">
+          <rect id="sheet-rect" fill="#f4f2ec"></rect>
+          <g id="layer-sheet" pointer-events="none"></g>
           <rect id="paper-rect" fill="#f4f2ec"></rect>
           <rect id="paper-grid" fill="url(#grid-coarse)"></rect>
         </g>
@@ -1271,6 +1273,8 @@
   const viewport = el('viewport');
 
   const layers = {
+    sheetRect: el('sheet-rect'),
+    sheet: el('layer-sheet'),
     paperRect: el('paper-rect'),
     paperGrid: el('paper-grid'),
     background: el('layer-background'),
@@ -1407,6 +1411,64 @@
   // legible whether the sheet covers a studio or a stadium.
   const annotation = () => state.content.width / 2000;
 
+  /* Sheet layout ----------------------------------------------------------
+     The base drawing is the client's own sheet, with its own title block and
+     notes, and nothing of ours may be printed over it. The plot is therefore
+     laid out as a larger sheet: the drawing keeps its coordinates and its
+     scale, and the scale bar and the camera plan card sit in a strip of their
+     own beside it, the way a drawing office adds a title strip: a right-hand
+     column or a strip along the foot, whichever adds less paper. Every
+     dimension comes from the
+     same annotation unit as the type, on a 24-unit grid, so a studio and a
+     stadium produce the same sheet at different sizes. */
+
+  const SHEET_GRID = 24;
+  const CARD_WIDTH = 490;
+
+  function titleBlockHeight() {
+    const used = MOUNTS.filter((mount) => state.cameras.some((camera) => camera.mount === mount.id)).length;
+    return (159 + used * 34) * annotation();
+  }
+
+  function scaleBarHeight() { return 17 * 5.1 * annotation(); }
+
+  function sheetLayout() {
+    const A = annotation(), W = state.content.width, H = state.content.height;
+    const unit = SHEET_GRID * A, cardW = CARD_WIDTH * A, cardH = titleBlockHeight(), barH = scaleBarHeight();
+    const trusted = Spatial.trusted(state.scaleEvidence, state.pxPerMetre);
+    const drawing = { x: 0, y: 0, w: W, h: H };
+    const arrange = (side) => {
+      let strip, card, scale;
+      if (side === 'right') {
+        // Right-hand column: the card stands on the foot of the drawing frame,
+        // the scale bar directly above it on the same column width.
+        strip = { x: W + unit, y: 0, w: cardW, h: H, side };
+        card = { x: strip.x, y: H - cardH, w: cardW, h: cardH };
+        scale = trusted ? { x: strip.x, y: card.y - unit - barH, w: cardW, h: barH } : null;
+      } else {
+        // Foot strip: the card in the right-hand corner where a title block is
+        // looked for, the scale bar at the left end of the same band.
+        const band = Math.max(cardH, barH);
+        strip = { x: 0, y: H + unit, w: W, h: band, side };
+        card = { x: Math.max(0, W - cardW), y: strip.y + band - cardH, w: cardW, h: cardH };
+        scale = trusted ? { x: 0, y: strip.y + band - barH, w: cardW, h: barH } : null;
+      }
+      const left = Math.min(0, card.x), top = 0;
+      const right = Math.max(W, strip.x + strip.w, card.x + card.w), bottom = Math.max(H, strip.y + strip.h);
+      // One grid unit of paper outside a hairline border, and one inside it.
+      const sheet = { x: left - 2 * unit, y: top - 2 * unit, w: right - left + 4 * unit, h: bottom - top + 4 * unit };
+      const border = { x: left - unit, y: top - unit, w: right - left + 2 * unit, h: bottom - top + 2 * unit };
+      return { A, unit, drawing, strip, card, scale, sheet, border };
+    };
+    // The strip goes on whichever side adds the least paper: along the short
+    // side of the drawing, so a wide arena gets a column and a tall studio a
+    // foot strip, and the empty part of the strip stays as small as it can be.
+    // Equal cases keep the right-hand column.
+    const added = (l) => l.sheet.w * l.sheet.h;
+    const right = arrange('right'), foot = arrange('foot');
+    return added(foot) < added(right) - 1e-6 ? foot : right;
+  }
+
   // The badge sits directly behind the axis of rotation, so it never drifts when
   // the heading changes and never covers the mount it belongs to.
   function badgeAnchor(camera) {
@@ -1426,8 +1488,11 @@
   function outputPlot() {
     if (!Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) return null;
     const [longSide, shortSide] = PAPERS[state.sheet.paper] || PAPERS.A3;
-    const sheetW = state.content.width / state.pxPerMetre;
-    const sheetH = state.content.height / state.pxPerMetre;
+    // The printed sheet includes the title strip, so the fit is checked on the
+    // whole sheet; the drawing keeps the same metres per millimetre.
+    const frame = sheetLayout().sheet;
+    const sheetW = frame.w / state.pxPerMetre;
+    const sheetH = frame.h / state.pxPerMetre;
     const landscape = sheetW >= sheetH;
     const printableW = (landscape ? longSide : shortSide) - 2 * PRINT_MARGIN_MM;
     const printableH = (landscape ? shortSide : longSide) - 2 * PRINT_MARGIN_MM;
@@ -1468,12 +1533,13 @@
     if(rect.width<=0||rect.height<=0)return;
     const margin=Math.min(48,Math.max(12,Math.min(rect.width,rect.height)*.045));
     const usableH=Math.max(1,rect.height-52);
+    const frame=sheetLayout().sheet;
     state.view.k=clamp(Math.min(
-      Math.max(1,rect.width-margin*2)/state.content.width,
-      Math.max(1,usableH-margin*2)/state.content.height
+      Math.max(1,rect.width-margin*2)/frame.w,
+      Math.max(1,usableH-margin*2)/frame.h
     ),.02,40);
-    state.view.x=(rect.width-state.content.width*state.view.k)/2;
-    state.view.y=(usableH-state.content.height*state.view.k)/2;
+    state.view.x=(rect.width-frame.w*state.view.k)/2-frame.x*state.view.k;
+    state.view.y=(usableH-frame.h*state.view.k)/2-frame.y*state.view.k;
     lastPlanSize={width:rect.width,height:rect.height};
     applyView();renderHandles();renderCalibration();
   }
@@ -2424,8 +2490,6 @@
       const from=-(b.explicit?b.tail:(c.tail||c.baseSize*1.4))*state.pxPerMetre,to=Math.max(b.reach,b.max)*state.pxPerMetre,step=size*.4;
       for(let d=from;d<=to+1e-6;d+=step){const p=pointOnCircle(c.x,c.y,d,c.heading);occupied.push({x:p.x-size*.2,y:p.y-size*.2,w:size*.4,h:size*.4})}
     }
-    const used=MOUNTS.filter(m=>cams.some(c=>c.mount===m.id)).length,titleHeight=(146+used*34)*A;
-    occupied.push({x:state.content.width-514*A,y:state.content.height-titleHeight-24*A,w:514*A,h:titleHeight+24*A});
     const collides=(a,b)=>a.x<b.x+b.w+4*A&&a.x+a.w+4*A>b.x&&a.y<b.y+b.h+4*A&&a.y+a.h+4*A>b.y;
     const rows=[];
     for(const c of cams){
@@ -2691,17 +2755,15 @@
     const unit = step * state.pxPerMetre;
     const barLength = unit * majors;
     const height = 17 * annotation;
-    const padding = 26 * annotation;
-    const zero = padding + unit;
-    const baseline = state.content.height - padding - height * 2.2;
-    const group = create('g', {});
-
-    group.appendChild(create('rect', {
-      x: padding - height * 1.1, y: baseline - height * 2.3,
-      width: unit + barLength + height * 2.2, height: height * 5.1,
-      rx: height * 0.35, fill: '#ffffff', 'fill-opacity': 0.92,
-      stroke: '#c8cfd6', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke'
-    }));
+    // The bar sits in its own cell of the title strip, off the drawing, on the
+    // same column width as the camera plan card below it.
+    const cell = sheetLayout().scale;
+    if (!cell) return;
+    // On clear paper the bar needs no masking panel. It starts on the card's own
+    // text margin, so the scale and the title block share one left edge.
+    const zero = cell.x + 16 * annotation + unit;
+    const baseline = cell.y + height * 2.3;
+    const group = create('g', { 'data-sheet': 'scale' });
 
     const segment = (x, width, filled) => group.appendChild(create('rect', {
       x, y: baseline, width, height,
@@ -2747,13 +2809,13 @@
     const usedMounts = MOUNTS.filter((mount) =>
       state.cameras.some((camera) => camera.mount === mount.id));
     const scale = state.content.width / 2000;
-    const blockWidth = 490 * scale;
     const rowHeight = 34 * scale;
-    const blockHeight = 159 * scale + usedMounts.length * rowHeight;
-    const x = state.content.width - blockWidth - 24 * scale;
-    const y = state.content.height - blockHeight - 24 * scale;
+    // Position and size come from the sheet layout: the card stands in the
+    // title strip beside the drawing rather than on top of it.
+    const { card } = sheetLayout();
+    const blockWidth = card.w, blockHeight = card.h, x = card.x, y = card.y;
 
-    const group = create('g', {});
+    const group = create('g', { 'data-sheet': 'card' });
     group.appendChild(create('rect', {
       x, y, width: blockWidth, height: blockHeight,
       fill: '#ffffff', 'fill-opacity': 0.95, stroke: '#161b20',
@@ -2844,6 +2906,23 @@
 
   function updatePaper() {
     const { width, height } = state.content;
+    // The sheet around the drawing takes the drawing's own paper: white beside a
+    // scanned or exported raster, the warm plotting paper otherwise.
+    const layout = sheetLayout(), frame = layout.sheet, border = layout.border, strip = layout.strip;
+    layers.sheetRect.setAttribute('x', frame.x);
+    layers.sheetRect.setAttribute('y', frame.y);
+    layers.sheetRect.setAttribute('width', frame.w);
+    layers.sheetRect.setAttribute('height', frame.h);
+    layers.sheetRect.setAttribute('fill', state.background ? '#ffffff' : '#f4f2ec');
+    clear(layers.sheet);
+    const hairline = { fill: 'none', stroke: '#161b20', 'stroke-width': 0.8, 'vector-effect': 'non-scaling-stroke' };
+    layers.sheet.appendChild(create('rect', { ...hairline, x: border.x, y: border.y, width: border.w, height: border.h, 'data-sheet': 'border' }));
+    // The divider runs the full height (or width) of the border between the
+    // drawing and the title strip, half a grid unit from each.
+    const d = strip.side === 'right'
+      ? { x1: width + layout.unit / 2, y1: border.y, x2: width + layout.unit / 2, y2: border.y + border.h }
+      : { x1: border.x, y1: height + layout.unit / 2, x2: border.x + border.w, y2: height + layout.unit / 2 };
+    layers.sheet.appendChild(create('line', { ...hairline, ...d, 'data-sheet': 'divider' }));
     for (const node of [layers.paperRect, layers.paperGrid]) {
       node.setAttribute('x', 0);
       node.setAttribute('y', 0);
@@ -4581,9 +4660,10 @@
     // Physical dimensions when the scale is known, so the file opens at true
     // size in Illustrator, Inkscape or a CAD import and prints at the stated ratio.
     const plot = outputPlot();
-    clone.setAttribute('width', plot ? `${plot.widthMm.toFixed(2)}mm` : state.content.width);
-    clone.setAttribute('height', plot ? `${plot.heightMm.toFixed(2)}mm` : state.content.height);
-    clone.setAttribute('viewBox', `0 0 ${state.content.width} ${state.content.height}`);
+    const frame = sheetLayout().sheet;
+    clone.setAttribute('width', plot ? `${plot.widthMm.toFixed(2)}mm` : frame.w);
+    clone.setAttribute('height', plot ? `${plot.heightMm.toFixed(2)}mm` : frame.h);
+    clone.setAttribute('viewBox', `${frame.x} ${frame.y} ${frame.w} ${frame.h}`);
     clone.removeAttribute('style');
     clone.querySelector('#viewport').removeAttribute('transform');
     const omitted = ['layer-handles', 'layer-calibration'];
@@ -4624,9 +4704,10 @@
       // Twice the drawing size keeps position numbers legible when the sheet is
       // dropped into a run-down or plotted at A3.
       const factor = 2;
+      const frame = sheetLayout().sheet;
       const canvas = document.createElement('canvas');
-      canvas.width = state.content.width * factor;
-      canvas.height = state.content.height * factor;
+      canvas.width = Math.round(frame.w * factor);
+      canvas.height = Math.round(frame.h * factor);
       const context = canvas.getContext('2d');
       context.fillStyle = '#ffffff';
       context.fillRect(0, 0, canvas.width, canvas.height);
