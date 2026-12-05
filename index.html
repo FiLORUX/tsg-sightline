@@ -1400,6 +1400,26 @@
     return headProfile(camera).panAxis;
   }
 
+  // The stretch of an arm's axis, in metres ahead of the post, that lies on the
+  // drawing. A ray clipped against the drawing rectangle, one axis at a time;
+  // an empty stretch comes back with its start beyond its end.
+  function armWithinDrawing(camera) {
+    const rad = toRadians(camera.heading), k = state.pxPerMetre;
+    const dir = [Math.sin(rad) * k, -Math.cos(rad) * k], at = [camera.x, camera.y];
+    const size = [state.content.width, state.content.height];
+    let enter = 0, leave = Infinity;
+    for (let i = 0; i < 2; i += 1) {
+      if (Math.abs(dir[i]) < 1e-9) {
+        if (at[i] < 0 || at[i] > size[i]) return [1, 0];
+        continue;
+      }
+      const a = (0 - at[i]) / dir[i], b = (size[i] - at[i]) / dir[i];
+      enter = Math.max(enter, Math.min(a, b));
+      leave = Math.min(leave, Math.max(a, b));
+    }
+    return [enter, leave];
+  }
+
   // Ground mounts carry the glass ahead of the pan axis, arms carry it out to the
   // head, and coverage has to be projected from wherever the front element ends up.
   function lensOrigin(camera) {
@@ -1835,12 +1855,19 @@
       // Full extension as a phantom line, the drafting convention for the
       // extreme position of a moving part, so a crane planned short of its
       // maximum still shows where the head can go.
-      if (boom.max - boom.reach > 0.01) {
+      // The phantom is a position the head could take, not the head itself, so
+      // it stops at the drawing frame: a crane near the edge of the drawing
+      // must not throw a phantom across the title strip or off the paper.
+      const [enter, leave] = armWithinDrawing(camera);
+      const from = Math.max(boom.reach, enter), to = Math.min(boom.max, leave);
+      if (boom.max - boom.reach > 0.01 && to - from > 0.01) {
         const phantom = { fill: 'none', stroke: colours.line, 'stroke-width': 1.1, 'stroke-opacity': 0.85,
           'stroke-dasharray': '14 3 2 3 2 3', 'vector-effect': 'non-scaling-stroke', 'data-ghost': 'full-extension' };
-        group.appendChild(create('rect', { ...phantom, x: -0.08, y: -boom.max, width: 0.16, height: boom.max - boom.reach }));
-        group.appendChild(create('circle', { ...phantom, cx: 0, cy: -boom.max, r: 0.34 }));
-        group.appendChild(create('path', { ...phantom, 'stroke-dasharray': '', d: `M -0.22 ${-boom.max} L 0.22 ${-boom.max} M 0 ${-boom.max - 0.22} L 0 ${-boom.max + 0.22}` }));
+        group.appendChild(create('rect', { ...phantom, x: -0.08, y: -to, width: 0.16, height: to - from }));
+        if (to >= boom.max - 1e-6) {
+          group.appendChild(create('circle', { ...phantom, cx: 0, cy: -boom.max, r: 0.34 }));
+          group.appendChild(create('path', { ...phantom, 'stroke-dasharray': '', d: `M -0.22 ${-boom.max} L 0.22 ${-boom.max} M 0 ${-boom.max - 0.22} L 0 ${-boom.max + 0.22}` }));
+        }
       }
     } else {
       group.appendChild(create('rect', {
