@@ -42,4 +42,5 @@ jobs:
           node tools/test-public-geometry-limitations-ui.mjs
           node tools/test-crane-sheet.mjs
           node tools/test-iso-sheet.mjs
+          node tools/test-title-fields.mjs
           node tools/render-og.mjs

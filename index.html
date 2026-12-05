@@ -5240,6 +5240,26 @@
   // revision, its date and its author can grow the revision table's row,
   // which moves the free area and can change the scale, so the whole sheet
   // is laid out.
+  // A revision is issued on the day it is made: when the operator changes
+  // the revision field, the date of issue becomes today's local date, unless
+  // the operator has typed a date of their own after a revision change in
+  // this edit session (since the page or the project was opened). The date
+  // stays an ordinary field. Only typing does this, and only in the editor:
+  // opening a project, a live update or a read-only view never touches it.
+  // These listeners come before the one that renders, so the sheet shows
+  // the new date with the new revision.
+  const issueDate = { revised: false, kept: false };
+  function localIsoDate(now = new Date()) {
+    const two = (n) => String(n).padStart(2, '0');
+    return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+  }
+  el('meta-revision').addEventListener('input', () => {
+    if (isPublicViewer() || issueDate.kept) return;
+    issueDate.revised = true;
+    el('meta-date').value = localIsoDate();
+  });
+  el('meta-date').addEventListener('input', () => { if (issueDate.revised) issueDate.kept = true; });
+
   for (const id of ['meta-revision', 'meta-date', 'meta-author', 'meta-client', 'meta-notes', 'meta-drawing-number']) el(id).addEventListener('input', render);
 
   el('sheet-paper').addEventListener('change', (e) => {
@@ -6512,6 +6532,7 @@
     el('meta-client').value = typeof meta.client === 'string' ? meta.client : '';
     el('meta-notes').value = typeof meta.notes === 'string' ? meta.notes : '';
     el('meta-drawing-number').value = typeof meta.drawingNumber === 'string' ? meta.drawingNumber : '';
+    issueDate.revised = issueDate.kept = false;
     loadedMeta = {};
     for (const [key, id] of [['client', 'meta-client'], ['notes', 'meta-notes'], ['drawingNumber', 'meta-drawing-number']]) {
       if (typeof meta[key] === 'string') loadedMeta[key] = { raw: meta[key], shown: el(id).value };
