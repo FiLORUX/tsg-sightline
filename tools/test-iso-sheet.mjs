@@ -99,15 +99,25 @@ const sheet = (page) => page.evaluate(() => {
     centring: [...layer.querySelectorAll('[data-sheet="centring"]')].map((n) => +n.getAttribute('stroke-width')),
     trims: layer.querySelectorAll('[data-sheet="trim"]').length,
     size: layer.querySelector('[data-sheet="size"]')?.getAttribute('aria-label'),
-    // Lowest baseline of the lettering in the bottom border.
-    footBaseline: Math.max(...['size', 'tool'].map((k) => +layer.querySelector(`[data-sheet="${k}"]`).dataset.y)),
-    footTop: Math.min(...['size', 'tool'].map((k) => { const n = layer.querySelector(`[data-sheet="${k}"]`); return +n.dataset.y - +n.dataset.height; })),
-    footInk: ['size', 'tool', 'tool-mark'].map((k) => {
-      const n = layer.querySelector(`[data-sheet="${k}"]`), b = n.getBBox(), w = +n.getAttribute('stroke-width') || 0;
-      const m = n.transform.baseVal.consolidate()?.matrix;
-      const x = m ? m.a * b.x + m.e : b.x, y = m ? m.d * b.y + m.f : b.y, k2 = m ? m.a : 1;
-      return { part: k, x: x - w / 2, y: y - w / 2, w: b.width * k2 + w, h: b.height * k2 + w };
+    // The size designation's baseline and capital height in the bottom border.
+    footBaseline: +layer.querySelector('[data-sheet="size"]').dataset.y,
+    footTop: (() => { const n = layer.querySelector('[data-sheet="size"]'); return +n.dataset.y - +n.dataset.height; })(),
+    // The plot stamp's parts as inked on the sheet, in millimetres, through
+    // whatever transform turns them: the box of their outline plus half the
+    // stroke (the mark's strokes are 5 of its units).
+    footInk: [['size', 0], ['tool', 0], ['tool-mark', 5]].map(([k, unitStroke]) => {
+      const n = layer.querySelector(`[data-sheet="${k}"]`), b = n.getBBox();
+      const m = layer.getCTM().inverse().multiply(n.getCTM());
+      const corners = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]]
+        .map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
+      const half = (+n.getAttribute('stroke-width') || unitStroke) * Math.hypot(m.a, m.b) / 2;
+      const xs = corners.map(([x]) => x), ys = corners.map(([, y]) => y);
+      return { part: k, x: Math.min(...xs) - half, y: Math.min(...ys) - half, w: Math.max(...xs) - Math.min(...xs) + 2 * half, h: Math.max(...ys) - Math.min(...ys) + 2 * half,
+        // Reading upwards: the text's advance runs up the sheet.
+        upward: Math.abs(m.a) < 1e-6 && Math.abs(m.d) < 1e-6 && m.b < 0 && m.c > 0 };
     }),
+    trimInk: [...layer.querySelectorAll('[data-sheet="trim"]')].map(box),
+    graduationInk: box(layer.querySelector('[data-sheet="graduation"]')),
     gridInk: [...layer.querySelectorAll('[data-sheet="grid"] [data-lettering]')].map((n) => { const b = n.getBBox(), w = +n.getAttribute('stroke-width'); return { text: n.getAttribute('aria-label'), x: b.x - w / 2, y: b.y - w / 2, w: b.width + w, h: b.height + w }; }),
     // Every grid reference tick as drawn, widened by half its stroke.
     gridTicks: [...layer.querySelectorAll('[data-sheet="grid"] line')].map((n) => {
@@ -141,6 +151,7 @@ const sheet = (page) => page.evaluate(() => {
     logoBox: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="works-logo"]'); return n && rect(n); })()
   };
 });
+const pad = (r, d) => ({ x: r.x - d, y: r.y - d, w: r.w + 2 * d, h: r.h + 2 * d });
 const readout = (page) => page.locator('#readout-plot').textContent();
 // The text a layer letters, from the aria-label each stroked line carries.
 const lettered = (page, selector) => page.locator(selector).evaluate((n) => [...n.querySelectorAll('[data-lettering]')].map((t) => t.getAttribute('aria-label')).join('\n'));
@@ -227,25 +238,33 @@ try {
     const below = s.arrangement === 'band' ? assemblyTop : s.frame.y + s.frame.h;
     near(s.viewport.y - s.frame.y, below - (s.viewport.y + s.viewport.h), 1e-3, paper + ' equal clearance above and below the drawing');
     assert.ok(s.viewport.y - s.frame.y >= 10 - 1e-6, paper + ' at least 10 mm from the frame');
-    // The plot stamp keeps clear of the bottom border's numerals sideways:
-    // the size designation by 7 mm, the tool line and its mark by 5 mm.
+    // The size designation stands in the bottom border's outer 5 mm, 7 mm
+    // clear of the numerals sideways. The tool line and its mark stand in
+    // the filing margin, reading from the bottom up, mark first, 2.5 mm
+    // from the left trimmed edge, from 12 mm above the bottom one, and 2 mm
+    // clear of every tick, trimming mark and the reference graduation.
     const bottomNumerals = s.gridInk.filter((n) => n.y > s.frame.y + s.frame.h);
     assert.equal(bottomNumerals.length, paper === 'A4' ? 0 : s.gridInk.filter((n) => n.y < s.frame.y).length, paper + ' numerals in the bottom border except on A4');
-    for (const ink of s.footInk) {
-      assert.ok(ink.y >= H - 5 - 0.2 && ink.y + ink.h <= H - 2.5 + 0.2, `${paper} ${ink.part} in the outer 5 mm, 2.5 mm from the trimmed edge`);
-      for (const n of bottomNumerals) {
-        const gap = Math.max(n.x - (ink.x + ink.w), ink.x - (n.x + n.w));
-        assert.ok(gap >= (ink.part === 'size' ? 7 : 5) - 1e-6, `${paper} ${ink.part} ${gap.toFixed(2)} mm clear of numeral ${n.text}`);
-      }
-    }
     const [sizeInk, toolInk, markInk] = s.footInk;
-    // Where the tool line passes under a field's tick, it and the mark keep
-    // 0.5 mm below the grid reference band.
-    for (const ink of [toolInk, markInk]) assert.ok(ink.y >= H - 4.5 - 1e-6, `${paper} ${ink.part} 0.5 mm below the grid reference band: ${(H - ink.y).toFixed(2)}`);
-    assert.ok(toolInk.x + toolInk.w <= sizeInk.x - 5 && markInk.x + markInk.w <= toolInk.x, paper + ' mark, tool line and size designation in order');
+    assert.ok(sizeInk.y >= H - 5 - 0.2 && sizeInk.y + sizeInk.h <= H - 2.5 + 0.2, `${paper} size designation in the outer 5 mm, 2.5 mm from the trimmed edge`);
+    near(sizeInk.x + sizeInk.w, s.frame.x + s.frame.w - 2 + 0.125, 1e-3, `${paper} size designation's ink ends 2 mm inside the frame's right edge`);
+    for (const n of bottomNumerals) {
+      const gap = Math.max(n.x - (sizeInk.x + sizeInk.w), sizeInk.x - (n.x + n.w));
+      assert.ok(gap >= 7 - 1e-6, `${paper} size designation ${gap.toFixed(2)} mm clear of numeral ${n.text}`);
+    }
+    assert.equal(toolInk.upward, true, paper + ' tool line reads from the bottom up');
+    for (const ink of [toolInk, markInk]) {
+      assert.ok(ink.x >= 2.5 - 1e-3 && ink.x + ink.w <= 10 - 2, `${paper} ${ink.part} in the filing margin, 2.5 mm from the trimmed edge: ${ink.x.toFixed(2)}`);
+      assert.ok(ink.y + ink.h <= H - 12 + 1e-3, `${paper} ${ink.part} 12 mm or more above the bottom trimmed edge`);
+      for (const other of [...s.trimInk, s.graduationInk]) assert.ok(!intersects(pad(ink, 2 - 1e-6), other), `${paper} ${ink.part} 2 mm clear of the trimming marks and the graduation`);
+    }
+    near(markInk.y + markInk.h, H - 12, 0.05, paper + ' stamp starts 12 mm above the bottom trimmed edge');
+    assert.ok(markInk.y >= toolInk.y + toolInk.h, paper + ' mark before the tool line, reading upwards');
+    for (const ink of [sizeInk, toolInk, markInk]) {
+      for (const tick of s.gridTicks) assert.ok(!intersects(pad(ink, 2 - 1e-6), tick), `${paper} ${ink.part} 2 mm or more from every grid tick`);
+    }
     // Lettering keeps at least 0.3 mm of white from every ruled line and from
     // the block's outline, and a value stands at least 1.5 mm under its caption.
-    const pad = (r, d) => ({ x: r.x - d, y: r.y - d, w: r.w + 2 * d, h: r.h + 2 * d });
     for (const ink of s.blockInk) {
       for (const rule of s.blockRules) assert.ok(!intersects(pad(ink, 0.3), rule), `${paper} "${ink.text}" clear of a ruled line`);
       assert.ok(inside(pad(ink, 0.3), { x: s.block.x + 0.35, y: s.block.y + 0.35, w: s.block.w - 0.7, h: s.block.h - 0.7 }), `${paper} "${ink.text}" inside the block outline`);
@@ -266,7 +285,6 @@ try {
   }
   assert.ok(s.gridLabels.includes('24') && s.gridLabels.includes('R'), 'A0 grid runs to 24 and R');
 
-  const pad = (r, d) => ({ x: r.x - d, y: r.y - d, w: r.w + 2 * d, h: r.h + 2 * d });
   // The operator's own text keeps clear of the block's captions and rules:
   // a drawing number with an accented capital, descenders and brackets, and
   // titles whose Å stands under the caption's descenders. The block's

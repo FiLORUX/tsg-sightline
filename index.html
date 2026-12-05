@@ -3379,33 +3379,31 @@
     for (let i = 0; i <= 10; i += 1) sheetLine(graduation, gx - 5, cy - 50 + i * 10, gx, cy - 50 + i * 10, SHEET.graduation);
 
     // Size designation in the bottom border at the right corner (ISO 5457
-    // 3.1), and the application's name beside it, the way a CAD sheet names
-    // the system it was plotted from. Both stand in the outer 5 mm of the
-    // border, below the grid references, on a baseline 2.5 mm from the
-    // trimmed edge: a roll plotter's trim is often 1 to 2 mm out, and at
-    // 1.5 mm the lettering could be cut away with the margin.
-    // Directly under the last grid field's numeral, the 2.5 mm capitals
-    // stood 0.75 mm below it and read as one cramped cluster, so the stamp
-    // keeps clear of the numeral sideways: the size designation is short
-    // enough to end 2 mm inside the frame's right edge with the numeral
-    // well to its left (at least 7 mm on every format), and the tool line
-    // ends 5 mm before the corner field's numeral. A4 has no numerals in
-    // its bottom border, and there the tool line ends 5 mm before the size
-    // designation.
-    const foot = H - 2.5;
-    const size = sheetText(g, layout.paper, right - 2, foot, 2.5, { anchor: 'end' });
+    // 3.1), in the outer 5 mm of the border below the grid references, on a
+    // baseline 2.5 mm from the trimmed edge: a roll plotter's trim is often
+    // 1 to 2 mm out, and at 1.5 mm the lettering could be cut away with the
+    // margin. Its ink ends 2 mm inside the frame's right edge, at least 7 mm
+    // right of the corner field's numeral on every format.
+    const size = sheetText(g, layout.paper, right - 2, H - 2.5, 2.5, { anchor: 'end' });
     size.setAttribute('data-sheet', 'size');
-    const cornerNumeral = (edgesX[across - 1] + edgesX[across]) / 2 - measureText(String(across), 3.5) / 2;
-    const toolEnd = a4 ? right - 2 - textWidth(size) - 5 : cornerNumeral - 5;
-    const tool = sheetText(g, 'TSG SIGHTLINE', toolEnd, foot, 1.8, { anchor: 'end' });
-    tool.setAttribute('data-sheet', 'tool');
-    // The mark is as tall as the tool line's capitals (1.8 mm), so neither
-    // reaches into the grid reference band, where a field's tick ends 5 mm
-    // above the trimmed edge and the tool line may pass beneath it.
+    // The application's name, the way a CAD sheet names the system it was
+    // plotted from, stands in the filing margin, turned to read from the
+    // bottom up. In the bottom border it fell under a field's tick, the
+    // tick pointing straight down into it. The margin's outer 10 mm hold
+    // nothing else on any format: the trimming mark takes its bottom 10 mm
+    // and the reference graduation starts 10 mm in. The stamp's capitals
+    // keep 2.5 mm from the trimmed edge, like the size designation (their
+    // baseline 4.4 mm in), and the stamp, mark first, starts 12 mm above
+    // the bottom trimmed edge, 2 mm clear of the trimming mark.
+    const stamp = g.appendChild(create('g', { transform: `translate(${2.5 + 1.8 + 0.1} ${H - 12}) rotate(-90)`, 'data-sheet': 'stamp' }));
     const k = 1.7 / 44, mark = markGlyph(SHEET_INK, true);
-    mark.setAttribute('transform', `translate(${toolEnd - textWidth(tool) - 1.2 - 55 * k} ${foot - 54 * k}) scale(${k})`);
+    // The mark is as tall as the 1.8 mm capitals (its outline runs from
+    // 7.5 to 55.8 units across and down to 56.5 on the baseline at 54).
+    mark.setAttribute('transform', `translate(${-7.5 * k} ${-54 * k}) scale(${k})`);
     mark.setAttribute('data-sheet', 'tool-mark');
-    g.appendChild(mark);
+    stamp.appendChild(mark);
+    const tool = sheetText(stamp, 'TSG SIGHTLINE', (55.8 - 7.5) * k + 1.2, 0, 1.8);
+    tool.setAttribute('data-sheet', 'tool');
   }
 
   function renderScaleBar() {
