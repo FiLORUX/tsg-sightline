@@ -541,6 +541,10 @@
         </div>
       </div>
       <div class="field">
+        <label for="meta-drawing-number">Drawing number</label>
+        <input type="text" id="meta-drawing-number" value="">
+      </div>
+      <div class="field">
         <label for="meta-author">Drawn by</label>
         <input type="text" id="meta-author" value="">
       </div>
@@ -3372,7 +3376,9 @@
     const below = LETTERING.filter((h) => h < titleHeight - 1e-6).at(-1) || LETTERING[0];
     sheetText(block, el('meta-venue').value.trim() || 'Venue', b.x + owner + 1.2, b.y + 33.8, Math.min(3.5, below),
       { width: 107.6, field: 'Supplementary title' });
-    field(owner, 36, 38, 'Identification number', '', 3.5);
+    // The operator's drawing number, when one is given; Approved by stays
+    // empty for a signature on the printed sheet.
+    field(owner, 36, 38, 'Identification number', el('meta-drawing-number').value.trim(), 3.5);
     field(108, 36, 15, 'Rev.', revisionCode(el('meta-revision').value.trim()));
     field(123, 36, 34, 'Date of issue', el('meta-date').value.trim());
     field(157, 36, 23, 'Sheet', '1/1');
@@ -4762,7 +4768,7 @@
   // The client, the notes and a revision with a description add or grow
   // fields in the panel, which moves the free area and can change the
   // scale, so the whole sheet is laid out.
-  for (const id of ['meta-revision', 'meta-client', 'meta-notes']) el(id).addEventListener('input', render);
+  for (const id of ['meta-revision', 'meta-client', 'meta-notes', 'meta-drawing-number']) el(id).addEventListener('input', render);
 
   el('sheet-paper').addEventListener('change', (e) => {
     state.sheet.paper = e.target.value;
@@ -5903,7 +5909,8 @@
         // Written only when filled in, after the older fields, so a project
         // saved before they existed is written back byte for byte.
         ...(el('meta-client').value !== '' ? { client: loadedText('client', el('meta-client').value) } : {}),
-        ...(el('meta-notes').value !== '' ? { notes: loadedText('notes', el('meta-notes').value) } : {})
+        ...(el('meta-notes').value !== '' ? { notes: loadedText('notes', el('meta-notes').value) } : {}),
+        ...(el('meta-drawing-number').value !== '' ? { drawingNumber: loadedText('drawingNumber', el('meta-drawing-number').value) } : {})
       },
       sheet: { ...state.sheet },
       content: state.content,
@@ -6015,9 +6022,10 @@
     el('meta-author').value = meta.author || '';
     el('meta-client').value = typeof meta.client === 'string' ? meta.client : '';
     el('meta-notes').value = typeof meta.notes === 'string' ? meta.notes : '';
+    el('meta-drawing-number').value = typeof meta.drawingNumber === 'string' ? meta.drawingNumber : '';
     loadedMeta = {};
-    for (const key of ['client', 'notes']) {
-      if (typeof meta[key] === 'string') loadedMeta[key] = { raw: meta[key], shown: el('meta-' + key).value };
+    for (const [key, id] of [['client', 'meta-client'], ['notes', 'meta-notes'], ['drawingNumber', 'meta-drawing-number']]) {
+      if (typeof meta[key] === 'string') loadedMeta[key] = { raw: meta[key], shown: el(id).value };
     }
     if (state.vector) el('vector-units').value = state.vector.units;
     buildLayerList();
@@ -6394,10 +6402,10 @@
     return {cameras:state.cameras,dimensions:state.dimensions,nextNumber:state.nextNumber,sheet:{...state.sheet}};
   }
   function editSignature(){return JSON.stringify(editablePlot())}
-  // The crop, the base drawing reference, the client and the sheet notes are
-  // part of the drawing's frame: a live save does not carry them, so a local
+  // The crop, the base drawing reference, the client, the sheet notes and
+  // the drawing number are part of the drawing's frame: a live save does not carry them, so a local
   // change to any of them is a local source change, never a silent loss.
-  function frameSignature(){return [state.content.width,state.content.height,state.pxPerMetre,el('meta-production').value,el('meta-venue').value,el('meta-revision').value,state.calibrated,JSON.stringify(state.scaleEvidence),JSON.stringify(state.underlay),el('meta-client').value,el('meta-notes').value].join('\u001f')}
+  function frameSignature(){return [state.content.width,state.content.height,state.pxPerMetre,el('meta-production').value,el('meta-venue').value,el('meta-revision').value,state.calibrated,JSON.stringify(state.scaleEvidence),JSON.stringify(state.underlay),el('meta-client').value,el('meta-notes').value,el('meta-drawing-number').value].join('\u001f')}
   function isDirty(l){return !!l.baseline&&(editSignature()!==l.baseline||frameSignature()!==l.frame||state.background!==l.background||state.vector!==l.vector||state.logo!==l.logo)}
   function canSave(l){return frameSignature()===l.frame&&state.background===l.background&&state.vector===l.vector&&state.logo===l.logo}
   let liveStatusFrame=0;

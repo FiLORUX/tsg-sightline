@@ -445,7 +445,7 @@ try {
   await loadText(hall, JSON.stringify(hallProject()));
   const first = await save(hall);
   const firstProject = JSON.parse(first);
-  assert.ok(!('underlay' in firstProject) && !('client' in firstProject.meta) && !('notes' in firstProject.meta), 'nothing new written into an older project');
+  assert.ok(!('underlay' in firstProject) && !('client' in firstProject.meta) && !('notes' in firstProject.meta) && !('drawingNumber' in firstProject.meta), 'nothing new written into an older project');
   await loadText(hall, first);
   assert.equal(await save(hall), first, 'older save round-trips byte for byte');
   // The same, against a file written by hand in the project format's key
@@ -556,6 +556,22 @@ try {
   assert.deepEqual(a.base, ['Base drawing', 'ORIGINATOR · DWG NO. · DATE']);
   const rev = a.block_.indexOf('Rev.');
   assert.equal(a.block_[rev + 1], 'R7', 'the Rev. cell holds the code before " · "');
+  // The Identification number cell is empty without a drawing number and
+  // holds it when one is given; Approved by stays empty for a signature.
+  const after = (labels, caption) => labels[labels.indexOf(caption) + 1];
+  assert.equal(after(a.block_, 'Identification number'), 'Rev.', 'Identification number empty without a drawing number');
+  assert.equal(after(a.block_, 'Approved by'), 'Document type', 'Approved by left empty');
+  await hall.locator('#meta-drawing-number').fill('EX-0042');
+  a = await assembly(hall);
+  assert.equal(after(a.block_, 'Identification number'), 'EX-0042', 'the drawing number fills the Identification number cell');
+  assert.equal(after(a.block_, 'Approved by'), 'Document type', 'Approved by still empty');
+  const numbered = await save(hall);
+  assert.equal(JSON.parse(numbered).meta.drawingNumber, 'EX-0042', 'the drawing number is saved');
+  await loadText(hall, numbered);
+  assert.equal(await hall.locator('#meta-drawing-number').inputValue(), 'EX-0042', 'the drawing number is loaded');
+  assert.equal(await save(hall), numbered, 'a drawing number round-trips byte for byte');
+  await loadText(hall, richText);
+  a = await assembly(hall);
 
   // A1: the viewport centred in the free area, the panel joined to the
   // block, the scale bar outboard, the graduation on the grid band.
