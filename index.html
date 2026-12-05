@@ -1594,6 +1594,11 @@
     const atRatio = (ratio) => 1000 / (ratio * state.pxPerMetre);
     const holds = (a, s) => fitScale(a) >= s * (1 - 1e-9);
     const widest = arrangements.reduce((best, a) => (fitScale(a) > fitScale(best) + 1e-12 ? a : best));
+    // Between arrangements that both hold the scale, the one whose free area
+    // is shaped most like the drawing: a long hall above a band along the
+    // foot, a tall studio beside the column, and the least empty paper.
+    const misfit = (a) => Math.abs(Math.log((a.area.w / a.area.h) / (extent.w / extent.h)));
+    const holding = (s) => arrangements.filter((a) => holds(a, s)).sort((a, b) => misfit(a) - misfit(b))[0];
     const legacy = legacyRatio(setting);
     const fixed = Number(setting) > 0 && !legacy ? Number(setting) : null;
     let ratio = null, s, pick, fits = true;
@@ -1602,12 +1607,10 @@
       s = fitScale(pick);
     } else {
       // The largest recommended scale at which the drawing fits either
-      // arrangement; with a fixed scale, the arrangement that holds it. The
-      // column is preferred on equal terms, as it keeps the foot of the
-      // drawing clear for the title block reader.
+      // arrangement; with a fixed scale, an arrangement that holds it.
       ratio = fixed || STANDARD_RATIOS.find((r) => holds(widest, atRatio(r))) || STANDARD_RATIOS[STANDARD_RATIOS.length - 1];
       s = atRatio(ratio);
-      pick = arrangements.find((a) => holds(a, s)) || widest;
+      pick = holding(s) || widest;
       fits = holds(pick, s);
     }
     const dx = pick.area.x + (pick.area.w - extent.w * s) / 2 - extent.x * s;
@@ -2977,6 +2980,11 @@
   // reference graduation, the size designation and the tool line.
   function renderSheetFrame(layout) {
     const g = prepareSheetLayer(layers.sheet, layout);
+    // The layout's decisions on the layer itself, for anyone inspecting the
+    // sheet: the regression tests read them.
+    g.dataset.paper = layout.paper;
+    g.dataset.arrangement = layout.side;
+    g.dataset.ratio = layout.ratio || 'fit';
     const { W, H, frame } = layout;
     const right = frame.x + frame.w, bottom = frame.y + frame.h, band = SHEET.band;
     const cx = W / 2, cy = H / 2, a4 = layout.paper === 'A4';
@@ -3121,7 +3129,7 @@
     const caption = (x, y, w, text) => sheetText(block, text, b.x + x + 1.2, b.y + y + 3, 1.8, { width: w - 2.4 });
     const field = (x, y, w, text, value, height = 3.5) => {
       caption(x, y, w, text);
-      if (value) sheetText(block, value, b.x + x + 1.2, b.y + y + 7.6, height, { weight: 600, width: w - 2.4, field: text });
+      if (value) sheetText(block, value, b.x + x + 1.2, b.y + y + 7.4, height, { weight: 600, width: w - 2.4, field: text });
     };
     const trusted = layout.trusted, verified = state.scaleEvidence?.status === 'verified';
     field(owner, 0, 55, 'Created by', el('meta-author').value.trim());
