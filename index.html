@@ -3170,6 +3170,38 @@
     return units * height / HERSHEY_CAP;
   }
 
+  // The ink of text set from 0 on its baseline, in Hershey units: the
+  // extremes of its stroke centrelines, or null for text without ink. A
+  // glyph's advance includes side bearings that differ from letter to
+  // letter (the 1 has 9 units on its right, the A 1 on its left), so text
+  // placed by its advances stands up to a millimetre off its rule, tick or
+  // column; placement uses the ink, and fitting keeps the advances.
+  function inkExtent(text) {
+    let pen = 0, ink = null;
+    for (const ch of text) {
+      const glyph = letterGlyph(ch);
+      for (const stroke of glyph.strokes) {
+        for (const [x, y] of stroke) {
+          const px = pen + x;
+          ink = ink
+            ? { x0: Math.min(ink.x0, px), x1: Math.max(ink.x1, px), y0: Math.min(ink.y0, y), y1: Math.max(ink.y1, y) }
+            : { x0: px, x1: px, y0: y, y1: y };
+        }
+      }
+      pen += glyph.advance;
+    }
+    return ink;
+  }
+
+  // Where text anchored at x starts its pen, so that its ink starts at x
+  // (start), ends at x (end) or is centred on x (middle). Text without ink
+  // falls back to its advances.
+  function letterStart(text, x, height, anchor) {
+    const k = height / HERSHEY_CAP, ink = inkExtent(text);
+    if (!ink) return anchor === 'middle' ? x - measureText(text, height) / 2 : anchor === 'end' ? x - measureText(text, height) : x;
+    return anchor === 'middle' ? x - (ink.x0 + ink.x1) / 2 * k : anchor === 'end' ? x - ink.x1 * k : x - ink.x0 * k;
+  }
+
   // The centrelines of text set on a baseline, as one path's data.
   function letteringPath(text, x, y, height) {
     const k = height / HERSHEY_CAP, at = (v) => Number(v.toFixed(3));
@@ -3191,10 +3223,12 @@
 
   // Lettering at an ISO 3098 height, as one stroked path that carries its
   // text in aria-label for assistive technology and for anyone inspecting
-  // the file. Given a width, the text steps down the nominal heights until
-  // it fits, never below `min`. Text that still does not fit is cut with an
-  // ellipsis and its field is named in the output panel, because lettering
-  // running over a ruled line is worse than lettering cut short.
+  // the file. x is where the ink starts, ends or is centred, by `anchor`,
+  // and y is the baseline. Given a width, the text steps down the nominal
+  // heights until its advances fit, never below `min`. Text that still does
+  // not fit is cut with an ellipsis and its field is named in the output
+  // panel, because lettering running over a ruled line is worse than
+  // lettering cut short.
   function sheetText(parent, text, x, y, height, { anchor = 'start', width = Infinity, min = 1.8, field = null, place = 'block' } = {}) {
     const steps = LETTERING.filter((h) => h <= height && h >= min).reverse();
     let h = steps.length ? steps[0] : height, shown = text;
@@ -3212,7 +3246,7 @@
       if (field && !sheetOverflow.some((o) => o.field === field)) sheetOverflow.push({ field, place });
     }
     const w = measureText(shown, h);
-    const start = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
+    const start = letterStart(shown, x, h, anchor);
     const node = parent.appendChild(create('path', {
       d: letteringPath(shown, start, y, h), fill: 'none', stroke: SHEET_INK, 'stroke-width': Number((h / 10).toFixed(3)),
       'stroke-linecap': 'round', 'stroke-linejoin': 'round', role: 'img', 'aria-label': shown,

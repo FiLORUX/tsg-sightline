@@ -109,6 +109,11 @@ const sheet = (page) => page.evaluate(() => {
       return { part: k, x: x - w / 2, y: y - w / 2, w: b.width * k2 + w, h: b.height * k2 + w };
     }),
     gridInk: [...layer.querySelectorAll('[data-sheet="grid"] [data-lettering]')].map((n) => { const b = n.getBBox(), w = +n.getAttribute('stroke-width'); return { text: n.getAttribute('aria-label'), x: b.x - w / 2, y: b.y - w / 2, w: b.width + w, h: b.height + w }; }),
+    // Every grid reference tick as drawn, widened by half its stroke.
+    gridTicks: [...layer.querySelectorAll('[data-sheet="grid"] line')].map((n) => {
+      const [x1, y1, x2, y2, w] = ['x1', 'y1', 'x2', 'y2', 'stroke-width'].map((a) => +n.getAttribute(a));
+      return { x: Math.min(x1, x2) - w / 2, y: Math.min(y1, y2) - w / 2, w: Math.abs(x2 - x1) + w, h: Math.abs(y2 - y1) + w };
+    }),
     gridLabels: [...layer.querySelectorAll('[data-sheet="grid"] [data-lettering]')].map((n) => n.getAttribute('aria-label')),
     gridHeight: +layer.querySelector('[data-sheet="grid"] [data-lettering]').dataset.height,
     nonScaling: furniture.some((n) => n.querySelector('[vector-effect]')),
@@ -185,6 +190,13 @@ try {
     assert.ok(H - s.footBaseline >= 2.5 - 1e-6, paper + ' border lettering 2.5 mm or more from the trimmed edge');
     assert.ok(s.footTop >= H - 5 - 1e-6, paper + ' border lettering below the grid reference band');
     near(s.gridHeight, 3.5, 1e-6, paper + ' grid lettering 3.5 mm');
+    // A numeral's ink is centred in its field, a 1 as well as a 2: between
+    // two ticks of the top border it stands equally far from each.
+    const topTicks = s.gridTicks.filter((t) => t.h > t.w && t.y + t.h <= s.frame.y + 0.5).map((t) => t.x + t.w / 2).sort((a, b) => a - b);
+    for (const n of s.gridInk.filter((i) => i.y + i.h < s.frame.y)) {
+      const c = n.x + n.w / 2, left = topTicks.filter((t) => t < c).at(-1), right = topTicks.find((t) => t > c);
+      if (left !== undefined && right !== undefined) near(c - left, right - c, 1e-3, `${paper} numeral ${n.text} centred between its ticks`);
+    }
     assert.ok(!s.gridLabels.includes('I') && !s.gridLabels.includes('O'), paper + ' grid letters skip I and O');
     near(s.block.w, 180, 1e-6, paper + ' title block 180 mm wide');
     near(s.block.x + s.block.w, s.frame.x + s.frame.w, 1e-6, paper + ' title block on the right frame edge');

@@ -40,8 +40,8 @@ const start = html.indexOf('  // #region hershey-romans');
 const end = html.indexOf('  function textWidth(node)');
 assert.ok(start > 0 && end > start, 'lettering functions found');
 const context = { sheetMissing: [] };
-vm.runInNewContext(html.slice(start, end) + '\nthis.api = { HERSHEY_ROMANS, HERSHEY_FIXES, letterGlyph, measureText, letteringPath };', context);
-const { HERSHEY_ROMANS, HERSHEY_FIXES, letterGlyph, measureText, letteringPath } = context.api;
+vm.runInNewContext(html.slice(start, end) + '\nthis.api = { HERSHEY_ROMANS, HERSHEY_FIXES, letterGlyph, measureText, letteringPath, inkExtent, letterStart };', context);
+const { HERSHEY_ROMANS, HERSHEY_FIXES, letterGlyph, measureText, letteringPath, inkExtent, letterStart } = context.api;
 // Values from the page's realm, compared as plain data.
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const near = (a, b, message) => assert.ok(Math.abs(a - b) < 1e-9, `${message}: ${a} vs ${b}`);
@@ -90,6 +90,20 @@ assert.deepEqual(plain(context.sheetMissing), ['Ω'], 'unknown character recorde
 const d = letteringPath('L', 10, 20, 2.1);
 assert.equal(d, 'M10.4 17.9 L10.4 20 M10.4 20 L11.6 20', 'L drawn stroke by stroke at 0.1 mm per unit');
 assert.equal(letteringPath('R04 · 1:200', 5, 7, 2.5), letteringPath('R04 · 1:200', 5, 7, 2.5), 'same text, same path');
+// Placement is by the ink, not the advances: text anchored at x starts,
+// ends or is centred with its strokes exactly on x, whatever the side
+// bearings of its first and last glyphs (the 1 has 9 units on its right).
+const inkSpan = (d) => { const xs = [...d.matchAll(/([\d.-]+) [\d.-]+/g)].map((m) => +m[1]); return [Math.min(...xs), Math.max(...xs)]; };
+for (const text of ['11', '15', '2', 'A1', 'Sheet', '1/1', 'TSG SIGHTLINE']) {
+  const at = (anchor) => inkSpan(letteringPath(text, letterStart(text, 50, 2.5, anchor), 9, 2.5));
+  near(at('start')[0], 50, `"${text}" ink starts at the anchor`);
+  near(at('end')[1], 50, `"${text}" ink ends at the anchor`);
+  near((at('middle')[0] + at('middle')[1]) / 2, 50, `"${text}" ink centred on the anchor`);
+}
+assert.deepEqual(plain(inkExtent('1')), { x0: 6, x1: 11, y0: -21, y1: 0 }, 'ink extent of 1 in Hershey units');
+assert.equal(inkExtent(' '), null, 'a space has no ink');
+near(letterStart(' ', 10, 2.1, 'end'), 10 - measureText(' ', 2.1), 'inkless text falls back to its advance');
+
 // Cutting and wrapping work in whole characters: a character outside the
 // Basic Multilingual Plane is never split into a lone surrogate, which the
 // output panel would name as a broken character.
