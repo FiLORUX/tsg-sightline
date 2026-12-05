@@ -208,6 +208,15 @@ try {
   near(s.logoBox.h, 15, 1e-3, 'logo 15 mm high in the legal owner field');
   assert.ok(inside(s.logoBox, s.block), 'logo inside the title block');
 
+  // On A4 the panel starts at the frame: at 1:5000 the scale bar's leftmost
+  // figure ("100") still keeps clear of the frame line's inner edge.
+  await page.locator('#sheet-paper').selectOption('A4');
+  await page.locator('#sheet-ratio').selectOption('5000');
+  s = await sheet(page);
+  assert.ok(s.scale.x >= s.frame.x + 0.35 + 0.2, 'A4 1:5000 scale bar figures clear of the frame line: ' + s.scale.x);
+  assert.ok(s.notes.x >= s.frame.x + 0.35 + 0.2, 'A4 notes clear of the frame line');
+  await page.locator('#sheet-ratio').selectOption('fit');
+
   // A fixed scale that does not fit names the smallest sheet that does.
   await page.locator('#sheet-paper').selectOption('A3');
   await page.locator('#sheet-ratio').selectOption('200');

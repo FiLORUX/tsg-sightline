@@ -3174,7 +3174,10 @@
     const tidy = (value) => Number(value.toFixed(3)).toString();
 
     const unit = step * mmPerMetre, barLength = unit * majors, height = 2;
-    const p = layout.panel, zero = p.x + 3 + unit, top = p.y + 4.5;
+    // The bar starts far enough in that the figure centred over its left end
+    // keeps clear of whatever stands left of the panel, the frame on A4.
+    const lead = Math.max(1.2, measureText(tidy(step), 600, 2.5) / 2 + 1);
+    const p = layout.panel, zero = p.x + lead + unit, top = p.y + 4.5;
     const group = g.appendChild(create('g', { 'data-sheet': 'scale' }));
     const segment = (x, width, filled) => group.appendChild(create('rect', {
       x, y: top, width, height, fill: filled ? SHEET_INK : '#ffffff', stroke: SHEET_INK, 'stroke-width': SHEET.fine
