@@ -2531,6 +2531,9 @@
     // The grip never falls below a thumb-sized target on screen, however far the
     // view is zoomed out.
     const radius = Math.max(15 / state.view.k, 13 * A);
+    // The telescope grip goes in first, so the rotate handle stays on top and
+    // can always be taken when the throw puts it on or near the head.
+    telescopeHandle(camera, colours, A, { point, radius });
 
     const group = create('g', { 'data-role': 'handle', 'data-id': camera.id, style: 'cursor:alias' });
     group.appendChild(create('circle', {
@@ -2543,7 +2546,6 @@
       fill: colours.tint, stroke: 'none'
     }));
     layers.handles.appendChild(group);
-    telescopeHandle(camera, colours, A);
 
     // The axis of rotation, marked so it can be checked rather than trusted.
     const axis = create('g', { 'pointer-events': 'none' });
@@ -2572,7 +2574,7 @@
     return b;
   }
 
-  function telescopeHandle(camera, colours, A) {
+  function telescopeHandle(camera, colours, A, rotate = null) {
     const b = telescopeTravel(camera);
     if (!b || isPublicViewer()) return;
     const k = state.pxPerMetre, h = camera.heading;
@@ -2589,15 +2591,22 @@
     layers.handles.appendChild(stops);
 
     // The grip is a capsule aligned with the arm and marked with two chevrons,
-    // so it reads as "slide in or out" rather than "rotate" or "move".
+    // so it reads as "slide in or out" rather than "rotate" or "move". Its fill
+    // is only a wash, so the head glyph it sits on still reads through it.
     const head = lensOrigin(camera);
     const r = Math.max(9 / state.view.k, 8 * A), length = r * 1.9;
+    // When the rotate handle lands on the head (a short or zero throw), the grip
+    // steps back along the arm just far enough to clear it. The drag keeps the
+    // offset at which the grip was taken, so the step does not move the head.
+    const clearance = rotate ? length + rotate.radius : 0;
+    const back = rotate && Math.hypot(rotate.point.x - head.x, rotate.point.y - head.y) < clearance ? clearance : 0;
+    const centre = pointOnCircle(head.x, head.y, -back, h);
     const grip = create('g', {
       'data-role': 'telescope', 'data-id': camera.id, style: 'cursor:grab',
-      transform: `translate(${head.x} ${head.y}) rotate(${h})`
+      transform: `translate(${centre.x} ${centre.y}) rotate(${h})`
     });
     grip.appendChild(create('rect', { x: -r, y: -length, width: r * 2, height: length * 2, rx: r,
-      fill: '#ffffff', stroke: colours.tint, 'stroke-width': 2.2, 'vector-effect': 'non-scaling-stroke' }));
+      fill: '#ffffff', 'fill-opacity': 0.4, stroke: colours.tint, 'stroke-width': 2.2, 'vector-effect': 'non-scaling-stroke' }));
     const c = r * 0.55;
     grip.appendChild(create('path', {
       d: `M ${-c} ${-length * 0.35} L 0 ${-length * 0.35 - c} L ${c} ${-length * 0.35} ` +
