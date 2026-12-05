@@ -94,7 +94,17 @@ const sheet = (page) => page.evaluate(() => {
     // The notes' lettering alone, without the rule above the field.
     notesText: [...document.querySelectorAll('#layer-titleblock [data-sheet="notes"] [data-lettering]')].map(box).reduce(union),
     panel: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="panel-outline"]'); return n && rect(n); })(),
-    cap: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="block-cap"] rect'); return n && rect(n); })(),
+    revisions: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="revisions-outline"]'); return n && { ...rect(n), stroke: +n.getAttribute('stroke-width') }; })(),
+    // The revision table's lettering as inked, its ruled lines, and its
+    // text in drawing order (header captions, then the revision's values).
+    revisionsInk: [...document.querySelectorAll('#layer-titleblock [data-sheet="revisions"] [data-lettering]')].map((n) => {
+      const b = n.getBBox(), w = +n.getAttribute('stroke-width');
+      return { text: n.getAttribute('aria-label'), x: b.x - w / 2, y: b.y - w / 2, w: b.width + w, h: b.height + w, size: +n.dataset.height, anchorX: +n.dataset.x, baseline: +n.dataset.y };
+    }),
+    revisionsRules: [...document.querySelectorAll('#layer-titleblock [data-sheet="revisions"] line')].map((n) => {
+      const [x1, y1, x2, y2, w] = ['x1', 'y1', 'x2', 'y2', 'stroke-width'].map((a) => +n.getAttribute(a));
+      return { x: Math.min(x1, x2) - w / 2, y: Math.min(y1, y2) - w / 2, w: Math.abs(x2 - x1) + w, h: Math.abs(y2 - y1) + w, x1, y1, x2, y2, width: w };
+    }),
     viewport: toMm(rect(document.getElementById('paper-rect'))),
     centring: [...layer.querySelectorAll('[data-sheet="centring"]')].map((n) => +n.getAttribute('stroke-width')),
     trims: layer.querySelectorAll('[data-sheet="trim"]').length,
@@ -226,15 +236,16 @@ try {
       near(((s.block.y - s.key.y) % 4.5 + 4.5) % 4.5, 0, 1e-3, paper + ' key starts on the block\'s half-row grid');
       assert.ok(s.notes.y >= s.key.y + s.key.h - 1e-3, paper + ' notes below the key');
       // The foot band's top edge is level: the panel and the block's column
-      // start at one height, a whole number of 9 mm rows above the frame.
-      near(s.panel.y, s.cap ? s.cap.y : s.block.y, 1e-6, paper + ' panel and title block column level at the top');
+      // start at one height, a whole number of 9 mm rows above the frame,
+      // and the revision table fills the column above the block.
+      near(s.panel.y, s.revisions.y, 1e-6, paper + ' panel and revision table level at the top');
       near(s.panel.h % 9, 0, 1e-6, paper + ' band height on the block\'s 9 mm grid');
-      if (s.cap) near(s.cap.y + s.cap.h, s.block.y, 1e-6, paper + ' field closing the block column meets the block');
+      assert.ok(s.panel.h >= 45 + 18 - 1e-6, paper + ' band holds the block, the header and the revision');
       assert.ok(s.scale.y >= s.panel.y && s.scale.y + s.scale.h <= s.panel.y + 18 && s.scale.x >= s.panel.x + 1.2 - 1e-6, paper + ' scale bar is the panel\'s first row');
     }
     // The drawing keeps the same clearance above, to the frame, as below, to
     // the furniture's top edge (or to the frame, beside a column).
-    const assemblyTop = Math.min(s.panel.y, s.block.y, s.cap ? s.cap.y : Infinity);
+    const assemblyTop = Math.min(s.panel.y, s.block.y, s.revisions.y);
     const below = s.arrangement === 'band' ? assemblyTop : s.frame.y + s.frame.h;
     near(s.viewport.y - s.frame.y, below - (s.viewport.y + s.viewport.h), 1e-3, paper + ' equal clearance above and below the drawing');
     assert.ok(s.viewport.y - s.frame.y >= 10 - 1e-6, paper + ' at least 10 mm from the frame');
@@ -269,6 +280,32 @@ try {
       for (const rule of s.blockRules) assert.ok(!intersects(pad(ink, 0.3), rule), `${paper} "${ink.text}" clear of a ruled line`);
       assert.ok(inside(pad(ink, 0.3), { x: s.block.x + 0.35, y: s.block.y + 0.35, w: s.block.w - 0.7, h: s.block.h - 0.7 }), `${paper} "${ink.text}" inside the block outline`);
     }
+    // The revision table stands on the block, as wide, its bottom edge the
+    // block's top edge, outlined at the block's 0.7 mm and ruled at 0.35 mm
+    // on 9 mm rows; stacked, it is the header and the revision's row.
+    const r = s.revisions;
+    assert.ok(r, paper + ' revision table drawn');
+    near(r.x, s.block.x, 1e-6, paper + ' revision table on the block\'s left edge');
+    near(r.w, 180, 1e-6, paper + ' revision table 180 mm wide');
+    near(r.y + r.h, s.block.y, 1e-6, paper + ' revision table shares the block\'s top edge');
+    near(r.stroke, 0.7, 1e-9, paper + ' revision table outlined at 0.7 mm');
+    near(r.h % 9, 0, 1e-6, paper + ' revision table on the 9 mm grid');
+    if (s.arrangement !== 'band' || paper === 'A4') {
+      near(r.h, 18, 1e-6, paper + ' stacked revision table is the header and one row');
+      near(s.panel.y + s.panel.h, r.y, 1e-6, paper + ' panel stands on the revision table');
+    }
+    assert.ok(s.revisionsRules.every((l) => l.width === 0.35), paper + ' revision table ruled at 0.35 mm');
+    const rows = s.revisionsRules.filter((l) => l.y1 === l.y2).map((l) => l.y1).sort((a, b) => a - b);
+    assert.deepEqual(rows.map((y) => Math.round((y - r.y) * 1e6) / 1e6), Array.from({ length: r.h / 9 - 1 }, (_, i) => 9 * (i + 1)), paper + ' a rule every 9 mm row');
+    assert.deepEqual(s.revisionsRules.filter((l) => l.x1 === l.x2).map((l) => Math.round((l.x1 - r.x) * 1e6) / 1e6), [15, 125, 155], paper + ' columns 15, 110, 30 and 25 mm');
+    assert.deepEqual(s.revisionsInk.map((i) => i.text), ['Rev.', 'Description', 'Date', 'By', 'T1', '2026-01-31', 'Test'], paper + ' header, then the revision\'s values');
+    for (const ink of s.revisionsInk) {
+      assert.equal(ink.size, ink.baseline < r.y + 9 ? 1.8 : 2.5, `${paper} "${ink.text}" caption 1.8 mm, value 2.5 mm`);
+      for (const rule of s.revisionsRules) assert.ok(!intersects(pad(ink, 0.3), rule), `${paper} "${ink.text}" clear of a revision table rule`);
+      assert.ok(inside(pad(ink, 0.3), { x: r.x + 0.35, y: r.y + 0.35, w: r.w - 0.7, h: r.h - 0.7 }), `${paper} "${ink.text}" inside the revision table outline`);
+    }
+    // Newest at the bottom: the revision stands in the row on the block.
+    assert.ok(s.revisionsInk.filter((i) => i.size === 2.5).every((i) => i.y > s.block.y - 9), paper + ' the revision in the row next to the block');
     for (const [caption, value] of [['Document type', 'CAMERA PLAN'], ['Date of issue', '2026-01-31'], ['Rev.', 'T1']]) {
       const c = s.blockInk.find((i) => i.text === caption), v = s.blockInk.find((i) => i.text === value);
       assert.ok(c && v && v.y - c.baseline >= 1.5, `${paper} ${value} 1.5 mm under its caption`);
@@ -542,6 +579,8 @@ try {
       client: texts('#layer-titleblock [data-sheet="client"]'),
       base: texts('#layer-titleblock [data-sheet="base-drawing"]'),
       block_: texts('#layer-titleblock [data-sheet="block"]'),
+      revisions: texts('#layer-titleblock [data-sheet="revisions"]'),
+      revisionsBox: attr(document.querySelector('#layer-titleblock [data-sheet="revisions-outline"]')),
       key_: texts('#layer-titleblock [data-sheet="key"]')
     };
   });
@@ -673,10 +712,13 @@ try {
   assert.deepEqual(sheetLabels, screenLabels, 'the sheet carries the same labels');
   await loadText(hall, richText);
 
-  // Fields, numbered notes and the Rev. split.
+  // Fields, numbered notes and the Rev. split. The revision's description
+  // stands in the revision table and is not repeated as a note.
   a = await assembly(hall);
   assert.deepEqual(a.notes, ['Notes', '1. CAMERA PLACEMENT AND POSE REQUIRE REVIEW', '2. GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL',
-    '3. R7 · example description', '4. FIRST NOTE', '5. SECOND NOTE'], 'notes numbered and verbatim');
+    '3. FIRST NOTE', '4. SECOND NOTE'], 'notes numbered and verbatim, without the revision');
+  assert.deepEqual(a.revisions, ['Rev.', 'Description', 'Date', 'By', 'R7', 'example description', '2026-02-14', 'Test'],
+    'the revision table splits the revision at " · " into Rev. and Description, with the date of issue and the author');
   assert.deepEqual(a.client, ['Client', 'CLIENT A / CLIENT B']);
   assert.deepEqual(a.base, ['Base drawing', 'ORIGINATOR · DWG NO. · DATE']);
   const rev = a.block_.indexOf('Rev.');
@@ -828,9 +870,40 @@ try {
   const expected = (n) => Math.max(9, Math.ceil((7.3 + 4 * (n - 1) + 1.7) / 4.5 - 1e-9) * 4.5);
   near(await panelHeight() - shortPanel, expected(lines.length) - expected(2), 1e-6, 'the notes field grows with its lines');
   const grown = await assembly(hall);
-  near(grown.panel.h, Math.max(45, Math.ceil(grown.content / 9 - 1e-9) * 9), 1e-6, 'the band grows by whole rows to hold the panel');
+  near(grown.panel.h, Math.max(45 + 18, Math.ceil(grown.content / 9 - 1e-9) * 9), 1e-6, 'the band grows by whole rows to hold the panel');
+  // The revision table fills the block's column to the band's top: the
+  // header, empty 9 mm rows, and the revision in the row on the block.
+  near(grown.revisionsBox.h, grown.panel.h - 45, 1e-6, 'the revision table runs from the band\'s top to the block');
+  assert.deepEqual(grown.revisions, ['Rev.', 'Description', 'Date', 'By', 'R7', '2026-02-14', 'Test'], 'the empty rows carry no lettering');
   assert.doesNotMatch(await hall.locator('#readout-plot').textContent(), /Notes does not fit/);
   await hall.locator('#meta-notes').fill('');
+
+  // A long description, date and author wrap in their columns at 2.5 mm,
+  // whole and verbatim, never cut, and the revision's row grows by whole
+  // rows; the band grows with it where the table needs more than the panel.
+  const longDescription = Array.from({ length: 12 }, (_, i) => 'CHANGE' + String(i).padStart(2, '0')).join(' / ');
+  const longAuthor = 'EXAMPLE DRAWING OFFICE';
+  await hall.locator('#meta-revision').fill('R8 · ' + longDescription);
+  await hall.locator('#meta-author').fill(longAuthor);
+  const tableLines = () => hall.evaluate(() => [...document.querySelectorAll('#layer-titleblock [data-sheet="revisions"] [data-lettering]')].slice(4).map((n) => ({
+    text: n.getAttribute('aria-label'), x: +n.dataset.x, y: +n.dataset.y, size: n.dataset.height })));
+  const cells = await tableLines();
+  const column = (x0) => cells.filter((l) => Math.abs(l.x - x0) < 1e-6);
+  const table = await assembly(hall);
+  const left = table.revisionsBox.x + 1.2;
+  assert.deepEqual(column(left).map((l) => l.text), ['R8'], 'Rev. holds the code');
+  const description = column(left + 15);
+  assert.ok(description.length > 1, 'the description wraps');
+  assert.equal(description.map((l) => l.text).join(' '), longDescription, 'the description is printed whole and verbatim');
+  assert.equal(column(left + 155).map((l) => l.text).join(' '), longAuthor, 'the author wraps whole in By');
+  assert.ok(cells.every((l) => l.size === '2.5' && !l.text.includes('\u2026')), 'values at 2.5 mm, nothing cut');
+  assert.ok(description.every((l, i) => !i || Math.abs(l.y - description[i - 1].y - 4) < 1e-9), 'description lines 4 mm apart');
+  const rowHeight = Math.ceil((2.5 + 4 * (description.length - 1) + 6.5) / 9 - 1e-9) * 9;
+  assert.ok(table.revisionsBox.h >= 9 + rowHeight - 1e-6 && table.revisionsBox.h % 9 === 0, 'the revision\'s row grows by whole rows');
+  assert.ok(description.every((l) => l.y > table.revisionsBox.y + table.revisionsBox.h - rowHeight), 'the grown row stands on the block');
+  assert.doesNotMatch(await hall.locator('#readout-plot').textContent(), /does not fit/);
+  await hall.locator('#meta-revision').fill('R7');
+  await hall.locator('#meta-author').fill('Test');
 
   // The client and the base drawing reference keep 2.5 mm lettering too and
   // wrap like a note, whole and verbatim, without a number.

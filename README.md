@@ -41,7 +41,10 @@ before anyone unloads a truck.
   block stay off the sheet; the project file keeps the whole drawing, and exports
   and the public view carry only the cropped part. The panel below the mount key
   holds the numbered notes and, when filled in, the client and a reference to the
-  base drawing.
+  base drawing. A revision table stands on the title block, with the columns
+  Rev., Description, Date and By: the revision's code, the description after
+  its " · ", the date of issue and the author, the newest row next to the block
+  and empty rows above it for revisions added by hand.
   All sheet lettering is ISO 3098 type B drawn as single strokes of Hershey
   Simplex Roman, never text in a font, so an exported SVG letters the same in
   every program and nothing depends on the fonts a print shop has installed.

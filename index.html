@@ -1501,7 +1501,8 @@
                           grid reference system, trimming marks and the size
                           designation in the bottom border.
        ISO 7200           A title block 180 mm wide in the bottom right corner
-                          of the frame, the same on every sheet size.
+                          of the frame, the same on every sheet size, with a
+                          revision table of the same width on it.
        ISO 5455           Recommended scales only.
        ISO 128, ISO 3098  Line widths and lettering heights from the preferred
                           series, in millimetres on paper.
@@ -1542,7 +1543,8 @@
   // pitch, so beside the block the panel's ruled lines keep to its grid. A
   // row that must wrap its camera numbers, and a notes field longer than
   // one note, grows in steps of half a row (lines 4 mm apart). The panel
-  // abuts the title block, so the two read as one assembly. On a trusted
+  // abuts the title block and its revision table, so they read as one
+  // assembly. On a trusted
   // scale the panel's first row is the scale bar, two rows (18 mm) tall,
   // its lettering and bar 3.25 mm below the row's top, so the 10.5 mm of
   // ink stands centred in it.
@@ -1748,23 +1750,49 @@
   }
 
   // The Rev. cell is 15 mm wide: it holds the revision's code, the text
-  // before the first " · ". A revision with a description after the code is
-  // printed in full, verbatim, as a note, so nothing of it is cut.
+  // before the first " · ". The text after it is the revision's
+  // description, which the revision table prints in full, verbatim, so
+  // nothing of it is cut.
   function revisionCode(revision) {
     const at = revision.indexOf(' · ');
     return at === -1 ? revision : revision.slice(0, at);
   }
+  function revisionDescription(revision) {
+    const at = revision.indexOf(' · ');
+    return at === -1 ? '' : revision.slice(at + 3);
+  }
 
-  // The sheet's numbered notes, in order: the two standing notes, the full
-  // revision when the Rev. cell holds only its code, then the operator's
-  // own, one per line of Sheet notes, each verbatim.
+  // The revision table above the title block. ISO 7200 leaves its columns
+  // to practice; a drawing office's table names the revision, says what
+  // changed, dates it and names who made it, so it has those four columns
+  // and no more: Rev. 15 mm like the block's own cell, Date 30 mm, which
+  // holds an ISO 8601 date, By 25 mm and Description the remaining 110 mm.
+  // Rows are the block's 9 mm, a header row of 1.8 mm captions on top, the
+  // revisions under it with the newest at the bottom, next to the block,
+  // and the table is ruled like the block. A project carries one revision:
+  // its code, its description, the date of issue and the author, each
+  // lettered at 2.5 mm and wrapped like a note, never shrunk or cut; a
+  // value that wraps grows its row by whole rows.
+  const REVISION = { w: 180, row: 9, columns: [
+    { caption: 'Rev.', w: 15 }, { caption: 'Description', w: 110 }, { caption: 'Date', w: 30 }, { caption: 'By', w: 25 }
+  ] };
+  function revisionTable() {
+    const revision = el('meta-revision').value.trim();
+    const values = [revisionCode(revision), revisionDescription(revision), el('meta-date').value.trim(), el('meta-author').value.trim()];
+    const cells = values.map((value, i) => (value ? wrapNote('', value, REVISION.columns[i].w - 2.4).lines : []));
+    const lines = Math.max(1, ...cells.map((lines) => lines.length));
+    const h = Math.ceil((NOTE_HEIGHT + PANEL.line * (lines - 1) + 6.5) / REVISION.row - 1e-9) * REVISION.row;
+    return { rows: [{ cells, h }], h: REVISION.row + h };
+  }
+
+  // The sheet's numbered notes, in order: the two standing notes, then the
+  // operator's own, one per line of Sheet notes, each verbatim. The
+  // revision is not repeated here: the revision table states it.
   function sheetNotes() {
     const notes = [
       { text: 'CAMERA PLACEMENT AND POSE REQUIRE REVIEW' },
       { text: 'GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL' }
     ];
-    const revision = el('meta-revision').value.trim();
-    if (revisionCode(revision) !== revision) notes.push({ text: revision });
     for (const line of el('meta-notes').value.split('\n')) {
       if (line.trim()) notes.push({ text: line.trim() });
     }
@@ -1863,17 +1891,21 @@
   // The furniture stands in one assembly in the bottom right corner of the
   // frame, and the drawing takes the rest. In millimetres:
   //   - The title block is 180 by 45 on the frame's bottom right corner
-  //     (ISO 7200).
+  //     (ISO 7200), and the revision table stands directly on it, 180 wide:
+  //     a header row and the revision's row, R mm in all.
   //   - The panel (scale bar row, mount key, fields) is 180 wide and abuts
-  //     the block: beside it on its left where the frame is wide enough
-  //     (A3 to A0), stacked on it otherwise (A4), or, where that leaves the
-  //     drawing more room, in a column on the block, the drawing to its left.
+  //     the block and its table: beside them on their left where the frame
+  //     is wide enough (A3 to A0), stacked on the table otherwise (A4), or,
+  //     where that leaves the drawing more room, in a column on the table,
+  //     the drawing to its left.
   //   - Beside the block, the assembly's top edge is level: the band is
-  //     H = 9 * ceil(panel / 9) tall, at least 45, so it keeps the block's
-  //     9 mm row grid. The panel runs from the band's top edge to the frame,
-  //     its notes field taking up any height its content leaves; above the
-  //     block, the block's column is closed by an empty field H - 45 tall,
-  //     a whole number of rows, outlined with the block.
+  //     H = 9 * ceil(panel / 9) tall, at least 45 + R, so it keeps the
+  //     block's 9 mm row grid. The panel runs from the band's top edge to
+  //     the frame, its notes field taking up any height its content leaves;
+  //     the revision table runs from the band's top edge to the block, the
+  //     height the panel leaves above R taken up by empty 9 mm rows between
+  //     its header and the revision, ready for the next revisions by hand.
+  //     Stacked, the table is R tall and the panel stands on it.
   //   - The drawing's free area keeps 10 mm from the frame and 10 mm from
   //     the assembly, the same clearance on every side, and the drawing is
   //     centred in it, so it stands as far below the frame's top edge as
@@ -1887,24 +1919,27 @@
     const block = { x: right - SHEET.block.w, y: bottom - SHEET.block.h, w: SHEET.block.w, h: SHEET.block.h };
     const trusted = Spatial.trusted(state.scaleEvidence, state.pxPerMetre);
     const size = panelSize(trusted);
+    const table = revisionTable();
     const extent = drawingExtent();
     const inner = { x: frame.x + SHEET.clear, y: frame.y + SHEET.clear };
     const arrangements = [];
-    // (a) A column on the right: the panel stands on the title block and the
-    // drawing takes the frame to the left of both.
-    const column = { x: block.x, y: block.y - size.h, w: size.w, h: size.h };
+    // The revision table at its own height, on the block.
+    const stacked = { x: block.x, y: block.y - table.h, w: REVISION.w, h: table.h };
+    // (a) A column on the right: the panel stands on the revision table and
+    // the drawing takes the frame to the left of the column.
+    const column = { x: block.x, y: stacked.y - size.h, w: size.w, h: size.h };
     if (column.y >= inner.y && block.x - SHEET.gap > inner.x) {
-      arrangements.push({ side: 'column', panel: column, cap: null,
+      arrangements.push({ side: 'column', panel: column, revisions: stacked,
         area: { x: inner.x, y: inner.y, w: block.x - SHEET.gap - inner.x, h: bottom - SHEET.clear - inner.y } });
     }
     // (b) A band along the foot, the drawing across the full width above it.
     const beside = block.x - size.w >= inner.x;
-    const bandHeight = Math.max(SHEET.block.h, Math.ceil(size.h / PANEL.row - 1e-9) * PANEL.row);
+    const bandHeight = Math.max(SHEET.block.h + table.h, Math.ceil(size.h / PANEL.row - 1e-9) * PANEL.row);
     const band = beside
       ? { x: block.x - size.w, y: bottom - bandHeight, w: size.w, h: bandHeight }
-      : { x: block.x, y: block.y - size.h, w: size.w, h: size.h };
-    const cap = beside && bandHeight > SHEET.block.h ? { x: block.x, y: band.y, w: block.w, h: bandHeight - SHEET.block.h } : null;
-    arrangements.push({ side: 'band', panel: band, cap,
+      : { x: block.x, y: stacked.y - size.h, w: size.w, h: size.h };
+    const revisions = beside ? { x: block.x, y: band.y, w: REVISION.w, h: bandHeight - SHEET.block.h } : stacked;
+    arrangements.push({ side: 'band', panel: band, revisions,
       area: { x: inner.x, y: inner.y, w: right - SHEET.clear - inner.x, h: Math.max(1, band.y - SHEET.gap - inner.y) } });
 
     // Drawing millimetres per drawing unit: from the ratio on a trusted scale,
@@ -1948,7 +1983,7 @@
     // The scale bar is the panel's first row, inset like the panel's text.
     const scaleBar = trusted ? { x: pick.panel.x + 1.2, y: pick.panel.y + PANEL.scaleInset } : null;
     return {
-      paper, W, H, landscape: W > H, frame, block, panel: pick.panel, cap: pick.cap, area: pick.area, side: pick.side, size,
+      paper, W, H, landscape: W > H, frame, block, panel: pick.panel, revisions: pick.revisions, table, area: pick.area, side: pick.side, size,
       scaleBar, trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent,
       drawing: { x: dx + v.x * s, y: dy + v.y * s, w: v.w * s, h: v.h * s }
     };
@@ -3453,7 +3488,7 @@
     // Centring marks at the ends of both axes of symmetry, from the grid
     // reference border to 10 mm inside the frame (ISO 5457 4.3). The inner
     // part is left out where the title block or the panel stands.
-    const furniture = [layout.block, layout.panel, layout.cap].filter(Boolean);
+    const furniture = [layout.block, layout.panel, layout.revisions];
     const clearOf = (x1, y1, x2, y2) => !furniture.some((r) =>
       Math.max(x1, x2) > r.x && Math.min(x1, x2) < r.x + r.w && Math.max(y1, y2) > r.y && Math.min(y1, y2) < r.y + r.h);
     for (const [x0, y0, x1, y1, x2, y2] of [
@@ -3548,7 +3583,38 @@
     sheetMissing = [];
     const g = prepareSheetLayer(layers.titleblock, layout);
     renderBlock(g, layout);
+    renderRevisions(g, layout);
     renderPanel(g, layout);
+  }
+
+  // The revision table on the title block (see REVISION). Its outline is
+  // the block's 0.7 mm and its bottom edge is the block's top edge; rows
+  // and columns are ruled at 0.35 mm like the block's fields. The header's
+  // captions stand centred in their row, at the block's 1.8 mm, and each
+  // value's lines are centred in their row at 2.5 mm, 4 mm apart, with the
+  // block's 1.2 mm inset from the column's rule. Rows fill from the bottom:
+  // the revision stands next to the block, and the rows between it and the
+  // header, where the band leaves any, are empty rows of the same ruling.
+  function renderRevisions(g, layout) {
+    const r = layout.revisions, rows = layout.table.rows;
+    const group = g.appendChild(create('g', { 'data-sheet': 'revisions' }));
+    group.appendChild(create('rect', { x: r.x, y: r.y, width: r.w, height: r.h, fill: '#ffffff', stroke: 'none' }));
+    const bottom = r.y + r.h, header = r.y + REVISION.row;
+    const lefts = REVISION.columns.map((_, i) => r.x + REVISION.columns.slice(0, i).reduce((sum, c) => sum + c.w, 0));
+    for (const x of lefts.slice(1)) sheetLine(group, x, r.y, x, bottom, SHEET.thin);
+    REVISION.columns.forEach((column, i) => sheetText(group, column.caption, lefts[i] + 1.2, r.y + (REVISION.row + 1.8) / 2, 1.8, { width: column.w - 2.4 }));
+    // The revisions from the bottom up, the newest lowest.
+    let top = bottom;
+    for (const row of [...rows].reverse()) {
+      top -= row.h;
+      sheetLine(group, r.x, top, r.x + r.w, top, SHEET.thin);
+      row.cells.forEach((lines, i) => {
+        const first = top + (row.h - (NOTE_HEIGHT + PANEL.line * (lines.length - 1))) / 2 + NOTE_HEIGHT;
+        lines.forEach((text, n) => sheetText(group, text, lefts[i] + 1.2, first + PANEL.line * n, NOTE_HEIGHT, { min: NOTE_HEIGHT }));
+      });
+    }
+    for (let y = header; y < top - 1e-6; y += REVISION.row) sheetLine(group, r.x, y, r.x + r.w, y, SHEET.thin);
+    sheetRect(group, r, SHEET.frame, { 'data-sheet': 'revisions-outline' });
   }
 
   // The ISO 7200 title block: 180 by 45 mm, the legal owner's field on the
@@ -3651,11 +3717,6 @@
     // Beside the block the panel runs to the frame, and the notes field
     // takes the height its content leaves.
     const spare = Math.max(0, p.h - size.h);
-    if (layout.cap) {
-      const cap = g.appendChild(create('g', { 'data-sheet': 'block-cap' }));
-      cap.appendChild(create('rect', { x: layout.cap.x, y: layout.cap.y, width: layout.cap.w, height: layout.cap.h, fill: '#ffffff', stroke: 'none' }));
-      sheetRect(cap, layout.cap, SHEET.frame);
-    }
     if (plan.entries.length) {
       const key = g.appendChild(create('g', { 'data-sheet': 'key' }));
       const half = p.w / 2, icon = PANEL.icon, left = icon.inset + icon.w + icon.gap;
@@ -4370,13 +4431,13 @@
   // the length of a building and both ends cannot be on screen at a useful zoom.
   const CLICK_TOLERANCE = 4;
 
-  // The title block with the field that closes its column, the panel and
-  // the borders are sheet furniture, not floor: a position placed on them
-  // would be printed over them, so a click there places nothing.
+  // The title block, its revision table, the panel and the borders are
+  // sheet furniture, not floor: a position placed on them would be printed
+  // over them, so a click there places nothing.
   function onTitleStrip(world) {
     const layout = sheetLayout(), x = world.x * layout.s + layout.dx, y = world.y * layout.s + layout.dy;
     const within = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-    return !within(layout.frame) || within(layout.block) || within(layout.panel) || Boolean(layout.cap && within(layout.cap));
+    return !within(layout.frame) || within(layout.block) || within(layout.panel) || within(layout.revisions);
   }
 
   function performModeClick(world) {
@@ -5005,17 +5066,18 @@
     render();
   });
 
-  for (const id of ['meta-production', 'meta-venue', 'meta-date', 'meta-author']) {
+  for (const id of ['meta-production', 'meta-venue']) {
     el(id).addEventListener('input', () => {
       renderTitleBlock();
       updatePlotReadout();
       scheduleAutosave();
     });
   }
-  // The client, the notes and a revision with a description add or grow
-  // fields in the panel, which moves the free area and can change the
-  // scale, so the whole sheet is laid out.
-  for (const id of ['meta-revision', 'meta-client', 'meta-notes', 'meta-drawing-number']) el(id).addEventListener('input', render);
+  // The client and the notes add or grow fields in the panel, and the
+  // revision, its date and its author can grow the revision table's row,
+  // which moves the free area and can change the scale, so the whole sheet
+  // is laid out.
+  for (const id of ['meta-revision', 'meta-date', 'meta-author', 'meta-client', 'meta-notes', 'meta-drawing-number']) el(id).addEventListener('input', render);
 
   el('sheet-paper').addEventListener('change', (e) => {
     state.sheet.paper = e.target.value;
