@@ -41,8 +41,8 @@ const url = `http://127.0.0.1:${server.address().port}/sightline/`;
 const browser = await chromium.launch({ args: ['--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errors = [];
 
-async function open(viewport = { width: 1600, height: 1100 }) {
-  const context = await browser.newContext({ viewport, acceptDownloads: true });
+async function open(viewport = { width: 1600, height: 1100 }, options = {}) {
+  const context = await browser.newContext({ viewport, acceptDownloads: true, ...options });
   await context.addInitScript(() => {
     Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined });
     Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: undefined });
@@ -180,6 +180,35 @@ try {
   near(viewBox[2], boxes.sheet.w, 0.01, 'export spans the whole sheet');
   assert.match(svgOut, /clip-path="url\(#drawing-clip\)"/, 'coverage clipped to the drawing in the export');
 
+  // A click on the title strip in place mode places nothing.
+  const symbolCount = await page.locator('#layer-symbols > g').count();
+  await page.locator('[data-mount="crane"]').click();
+  const cardBox = await page.locator('#layer-titleblock [data-sheet="card"]').boundingBox();
+  await page.mouse.click(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
+  assert.equal(await page.locator('#layer-symbols > g').count(), symbolCount, 'no position placed on the title strip');
+  await page.locator('#mode-select').click();
+
+  // With a zero throw the rotate handle sits on the head: it stays on top, and
+  // the telescope grip steps back along the arm to clear it.
+  await select(page, '2');
+  await page.locator('#cam-throw').fill('0');
+  const rotateBox = await page.locator('#layer-handles [data-role="handle"] circle').first().boundingBox();
+  const onTop = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-role]')?.dataset.role,
+    { x: rotateBox.x + rotateBox.width / 2, y: rotateBox.y + rotateBox.height / 2 });
+  assert.equal(onTop, 'handle', 'rotate handle stays on top of the telescope grip');
+  const gripBox = await page.locator('#layer-handles [data-role="telescope"]').boundingBox();
+  const screen = (b) => ({ x: b.x, y: b.y, w: b.width, h: b.height });
+  assert.ok(!intersects(screen(gripBox), screen(rotateBox)), 'telescope grip clear of the rotate handle');
+
+  // A jib converted to a crane takes the crane's own travel and starts at full extension.
+  await select(page, '3');
+  await page.locator('#cam-mount').selectOption('crane');
+  assert.equal(Number(await page.locator('#cam-reach-min').inputValue()), 2.43, 'converted jib takes the crane minimum');
+  assert.equal(Number(await page.locator('#cam-reach-max').inputValue()), 13.77, 'converted jib takes the crane maximum');
+  assert.equal(Number(await page.locator('#cam-reach').inputValue()), 13.77, 'converted jib starts at full extension');
+  assert.equal(Number(await page.locator('#cam-tail').inputValue()), 2.55, 'converted jib takes the crane rear arm');
+  assert.equal(await page.locator('#layer-handles [data-role="telescope"]').count(), 1, 'converted jib telescopes');
+
   // Portrait studio: the strip moves to the foot.
   const portraitContent = { width: 1200, height: 1800 };
   await load(page, project(portraitContent, { background: { href: await raster(page, portraitContent), ...portraitContent } }));
@@ -197,6 +226,78 @@ try {
   boxes = await sheetBoxes(study);
   assertSheet(boxes, { scale: false });
   await study.context().close();
+
+  // A long, shallow drawing with seven mount types: a right-hand column cannot
+  // hold the card and the scale bar, so the strip goes to the foot and nothing
+  // leaves the paper. A crane at the right edge, short of its maximum, keeps
+  // its full-extension phantom on the drawing.
+  const pano = await open({ width: 1440, height: 900 });
+  await pano.goto(url);
+  const panoContent = { width: 4000, height: 600 };
+  const mounts = ['tripodDolly', 'steadicam', 'handheld', 'ped', 'robo', 'pov'];
+  const extra = mounts.map((mount, i) => ({ ...tripod, id: 'cam-p' + i, number: String(10 + i), label: '', mount, x: 600 + i * 400, y: 200 }));
+  const edgeCrane = { ...crane, x: panoContent.width - 100, y: 300, heading: 90 };
+  await load(pano, project(panoContent, { background: { href: await raster(pano, panoContent), ...panoContent },
+    cameras: [tripod, edgeCrane, { ...jib, x: 1400, y: 400 }, ...extra], nextNumber: 20 }));
+  boxes = await sheetBoxes(pano);
+  assertSheet(boxes);
+  assert.ok(boxes.card.y >= panoContent.height, 'panoramic drawing takes a foot strip');
+  assert.ok(boxes.strip && inside(boxes.card, boxes.strip), 'card inside the framed strip beside a raster');
+  const panoSvg = await download(pano, 'action-export-svg');
+  const panoView = panoSvg.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number);
+  assert.ok(panoView[1] <= boxes.card.y && panoView[1] + panoView[3] >= boxes.card.y + boxes.card.h, 'export holds the whole card');
+  const ghost = await pano.evaluate(() => ({
+    right: document.getElementById('paper-rect').getBoundingClientRect().right,
+    parts: [...document.querySelectorAll('#layer-symbols [data-ghost="full-extension"]')].map((n) => ({ tag: n.tagName, right: n.getBoundingClientRect().right }))
+  }));
+  assert.deepEqual(ghost.parts.map((p) => p.tag), ['rect'], 'phantom arm drawn, phantom head off the drawing omitted');
+  assert.ok(ghost.parts[0].right <= ghost.right + 1, 'phantom stops at the drawing frame');
+  await pano.context().close();
+
+  // A spatial boom: the drag writes the pivot-to-head length and nothing else,
+  // a new crane after it starts at full extension, and a second finger landing
+  // mid-telescope rolls the extension back.
+  const spatialGrip = { boomMode: 'spatial', boomLength: 8, boomElevation: 30, pivotHeight: 1.5, headOffsetZ: 0, boomMin: 3, boomMax: 14, rearLength: 2.8 };
+  const spatialCrane = { ...crane, grip: spatialGrip };
+  const sp = await open({ width: 1600, height: 1100 }, { hasTouch: true });
+  await sp.goto(url);
+  await load(sp, project(content, { background: { href: await raster(sp, content), ...content }, cameras: [tripod, spatialCrane, jib] }));
+  await sp.waitForFunction(() => document.querySelectorAll('#layer-cones > g').length === 3);
+  const cos30 = Math.cos(Math.PI / 6);
+  near((await coneOrigin(sp, 1)).x, crane.x + 8 * cos30 * PX, 0.2, 'spatial lens origin at the entered boom length');
+  await select(sp, '2');
+  let tg = await sp.locator('#layer-handles [data-role="telescope"]').boundingBox();
+  await sp.mouse.move(tg.x + tg.width / 2, tg.y + tg.height / 2); await sp.mouse.down();
+  await sp.mouse.move(tg.x + 4000, tg.y + tg.height / 2, { steps: 4 }); await sp.mouse.up();
+  near((await coneOrigin(sp, 1)).x, crane.x + 14 * cos30 * PX, 0.2, 'spatial lens origin at full boom length');
+  let spSaved = JSON.parse(await download(sp, 'action-save-project')).cameras;
+  const spAfter = spSaved.find((c) => c.id === crane.id);
+  assert.deepEqual(spAfter.grip, { ...spatialGrip, boomLength: 14 }, 'drag writes only the boom length');
+  assert.equal(spAfter.reach, crane.reach, 'spatial drag leaves the legacy reach alone');
+
+  await sp.locator('[data-mount="crane"]').click();
+  const spPlan = await sp.locator('#plan').boundingBox();
+  await sp.mouse.click(spPlan.x + spPlan.width * 0.3, spPlan.y + spPlan.height * 0.2);
+  spSaved = JSON.parse(await download(sp, 'action-save-project')).cameras;
+  const placed = spSaved.find((c) => ![tripod.id, crane.id, jib.id].includes(c.id));
+  assert.deepEqual(placed.grip, { ...spatialGrip, boomLength: 14 }, 'new crane after a spatial one starts at full boom length');
+
+  await select(sp, '2');
+  assert.equal(Number(await sp.locator('#grip-length').inputValue()), 14);
+  tg = await sp.locator('#layer-handles [data-role="telescope"]').boundingBox();
+  const cdp = await sp.context().newCDPSession(sp);
+  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y, id]) => ({ x, y, id, radiusX: 2, radiusY: 2, force: 1 })) });
+  const tx = tg.x + tg.width / 2, ty = tg.y + tg.height / 2;
+  await touch('touchStart', [[tx, ty, 1]]);
+  await touch('touchMove', [[tx - 60, ty, 1]]);
+  await touch('touchMove', [[tx - 120, ty, 1]]);
+  await sp.waitForFunction(() => Number(document.getElementById('grip-length').value) < 14);
+  await touch('touchStart', [[tx - 120, ty, 1], [tx - 120, ty + 150, 2]]);
+  await touch('touchEnd', []);
+  await sp.waitForFunction(() => Number(document.getElementById('grip-length').value) === 14);
+  spSaved = JSON.parse(await download(sp, 'action-save-project')).cameras;
+  assert.deepEqual(spSaved.find((c) => c.id === crane.id).grip, { ...spatialGrip, boomLength: 14 }, 'second finger rolls the telescope back');
+  await sp.context().close();
 
   // Read-only public viewer: crane renders, no telescope grip.
   manifest = { format: 'sightline-live/1', publication: 'public-view/1', projectId: viewId, sequence: 1, publishedAt: '2026-01-01T00:00:00Z', viewKind: 'position-study',
