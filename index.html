@@ -1603,6 +1603,89 @@
     return crop ? { x: crop.x, y: crop.y, w: crop.width, h: crop.height } : { x: 0, y: 0, w: state.content.width, h: state.content.height };
   }
 
+  // A cropped raster is drawn from its cropped pixels alone, never as the
+  // whole raster under a clip. A clip hides the rest only on screen and in
+  // print: the full image would still travel inside every exported SVG,
+  // PNG source and PDF, the supplier's title block and notes included, and
+  // when the image is enlarged for print the browser's smoothing blends the
+  // pixels just beyond the clip edge into the first ones inside it, so a
+  // frame line next to the crop prints as a grey hairline round the plan.
+  // The copy lives only in this session: the project keeps the raster as it
+  // was loaded, so a save is byte for byte what was opened.
+  let backgroundSource = null;
+  let croppedBackground = null;
+
+  // Loads the base raster once per href. Readiness is the load event, not
+  // decode(), which Chromium can leave unsettled in a hidden tab.
+  function loadBackgroundSource() {
+    const href = state.background?.href;
+    if (!href) return Promise.resolve();
+    if (backgroundSource?.href === href) return backgroundSource.ready;
+    const image = new Image();
+    const entry = { href, image: null, failed: false };
+    entry.ready = new Promise((resolve) => {
+      image.onload = () => {
+        entry.image = image;
+        if (state.background?.href === href) updatePaper();
+        resolve();
+      };
+      image.onerror = () => {
+        entry.failed = true;
+        console.error('Sightline: the base raster could not be read for its crop; the whole raster is drawn under the clip instead.');
+        resolve();
+      };
+    });
+    image.src = href;
+    backgroundSource = entry;
+    return entry.ready;
+  }
+
+  // The cropped pixels as a PNG, with the rectangle they cover in content
+  // units, or null when no crop applies or the raster is not read yet.
+  function croppedBackgroundImage() {
+    const crop = appliedCrop(), bg = state.background;
+    if (!crop || !bg) return null;
+    const key = `${crop.x},${crop.y},${crop.width},${crop.height}`;
+    if (croppedBackground?.href === bg.href && croppedBackground.key === key) return croppedBackground;
+    if (backgroundSource?.href !== bg.href) { loadBackgroundSource(); return null; }
+    if (!backgroundSource.image) return null;
+    const image = backgroundSource.image;
+    const sx = image.naturalWidth / state.content.width, sy = image.naturalHeight / state.content.height;
+    const px = Math.round(crop.x * sx), py = Math.round(crop.y * sy);
+    const pw = Math.max(1, Math.min(image.naturalWidth - px, Math.round(crop.width * sx)));
+    const ph = Math.max(1, Math.min(image.naturalHeight - py, Math.round(crop.height * sy)));
+    const canvas = document.createElement('canvas');
+    canvas.width = pw;
+    canvas.height = ph;
+    canvas.getContext('2d').drawImage(image, px, py, pw, ph, 0, 0, pw, ph);
+    let href;
+    try {
+      href = canvas.toDataURL('image/png');
+    } catch (err) {
+      console.error('Sightline: the cropped base raster could not be encoded; the whole raster is drawn under the clip instead.', err);
+      return null;
+    } finally {
+      canvas.width = canvas.height = 0;
+    }
+    croppedBackground = { href: bg.href, key, image: href, rect: { x: px / sx, y: py / sy, w: pw / sx, h: ph / sy } };
+    return croppedBackground;
+  }
+
+  // Exports wait for the cropped raster, so a file is never written with
+  // the whole raster in it while the crop is still being prepared.
+  async function backgroundReady() {
+    if (!state.background || !appliedCrop()) return;
+    await loadBackgroundSource();
+    updatePaper();
+  }
+
+  // An export is of the sheet as it will stand: a crop being edited is
+  // finished first, then the cropped raster is waited for.
+  async function prepareExport() {
+    if (cropEdit) finishCropMode();
+    await backgroundReady();
+  }
+
   function drawingExtent() {
     const v = underlayRect(), e = plotExtent;
     if (!e) return v;
@@ -3333,11 +3416,12 @@
     el('grid-coarse-path').setAttribute('d', `M ${coarse} 0 L 0 0 0 ${coarse}`);
 
     if (state.background) {
-      if(layers.background.getAttribute('href')!==state.background.href)layers.background.setAttribute('href',state.background.href);
-      layers.background.setAttribute('x', 0);
-      layers.background.setAttribute('y', 0);
-      layers.background.setAttribute('width', width);
-      layers.background.setAttribute('height', height);
+      // With a crop the image is the cropped pixels, laid exactly over the
+      // crop; while the crop is edited, the whole raster.
+      const cut = cropEditing() ? null : croppedBackgroundImage();
+      const href = cut ? cut.image : state.background.href;
+      if (layers.background.getAttribute('href') !== href) layers.background.setAttribute('href', href);
+      setRect(layers.background, cut ? cut.rect : { x: 0, y: 0, w: width, h: height });
       layers.background.style.display = '';
     } else {
       layers.background.removeAttribute('href');
@@ -5426,6 +5510,28 @@
       }
     }
     for (const node of clone.querySelectorAll('[data-editor-only]')) node.remove();
+    // A DXF base drawing is cut at the crop in the file, not only by the
+    // clip: a polyline lying wholly outside the crop is left out, so a
+    // program that ignores clipping cannot bring the supplier's frame or
+    // title block back. A polyline crossing the crop edge stays whole under
+    // the clip. A cropped raster is already only its cropped pixels.
+    const crop = appliedCrop();
+    if (crop && state.vector) {
+      const r = crop.x + crop.width, b = crop.y + crop.height;
+      for (const path of clone.querySelectorAll('#layer-vector path')) {
+        const kept = path.getAttribute('d').split(/(?=M)/).filter((part) => {
+          const n = (part.match(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi) || []).map(Number);
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (let i = 0; i + 1 < n.length; i += 2) {
+            x0 = Math.min(x0, n[i]); x1 = Math.max(x1, n[i]);
+            y0 = Math.min(y0, n[i + 1]); y1 = Math.max(y1, n[i + 1]);
+          }
+          return x1 >= crop.x && x0 <= r && y1 >= crop.y && y0 <= b;
+        });
+        if (kept.length) path.setAttribute('d', kept.join(''));
+        else path.remove();
+      }
+    }
     const omitted = ['layer-handles', 'layer-calibration'];
     if (!Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) omitted.push('layer-dimensions', 'layer-scalebar');
     for (const id of omitted) {
@@ -5452,7 +5558,8 @@
     return `${slug}${revision ? `-rev-${revision.toLowerCase()}` : ''}.${extension}`;
   }
 
-  el('action-export-svg').addEventListener('click', () => {
+  el('action-export-svg').addEventListener('click', async () => {
+    await prepareExport();
     download(new Blob([buildExportSvg()], { type: 'image/svg+xml' }), planFilename('svg'));
   });
 
@@ -5522,7 +5629,8 @@
 
   const canvasBlob = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
 
-  el('action-export-png').addEventListener('click', () => {
+  el('action-export-png').addEventListener('click', async () => {
+    await prepareExport();
     const layout = sheetLayout();
     const blob = new Blob([buildExportSvg()], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -5595,7 +5703,8 @@
     sheet.textContent = '';
   });
 
-  el('action-print').addEventListener('click', () => {
+  el('action-print').addEventListener('click', async () => {
+    await prepareExport();
     const plot = outputPlot();
     if (plot && !plot.fits) {
       showHint(`The sheet overflows ${plot.paper} at 1:${plot.ratio}. Print anyway, or pick a smaller scale.`, true, 5000);
