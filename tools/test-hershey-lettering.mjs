@@ -62,13 +62,45 @@ assert.ok(inkWidth(letterGlyph('0')) < inkWidth(letterGlyph('O')) - 4, 'zero vis
 assert.equal(letterGlyph('0').advance, font.glyphs['0'].advance, 'zero keeps the figure advance');
 assert.equal(letterGlyph('…').strokes.length, 3, 'ellipsis is three dots');
 for (const ch of ['-', '^', "'", '0', ' ', '…']) assert.ok(Object.hasOwn(HERSHEY_FIXES, ch), ch + ' corrected');
-// Typographic marks and accented letters fall back to their plain forms;
-// anything else is a question mark and is recorded for the output panel.
+// Typographic marks fall back to their plain forms; anything else is a
+// question mark and is recorded for the output panel.
 assert.equal(letterGlyph('–'), letterGlyph('-'), 'en dash lettered as a hyphen');
 assert.equal(letterGlyph('’'), letterGlyph("'"), 'curly apostrophe lettered straight');
-assert.equal(letterGlyph('ü'), HERSHEY_ROMANS.glyphs.u, 'u with diaeresis lettered as u');
 assert.equal(letterGlyph('å'), HERSHEY_ROMANS.glyphs['å'], 'composed a with ring kept');
 assert.deepEqual(plain(context.sheetMissing), [], 'nothing recorded for known characters');
+// Letters with a diaeresis, an acute or a ring that the data does not carry
+// are composed from the base letter and the accent the data draws on ä, Ä,
+// é, É, å and Å, centred over the base letter's ink; never the bare base
+// letter, which would respell the text without a word.
+const centreX = (strokes) => { const xs = strokes.flat().map(([x]) => x); return (Math.min(...xs) + Math.max(...xs)) / 2; };
+const accentOf = (accented, base) => plain(font.glyphs[accented].strokes.slice(font.glyphs[base].strokes.length));
+const composedAs = (ch, base, strokes, mark) => {
+  const glyph = plain(letterGlyph(ch)), dx = centreX(strokes) - centreX(mark);
+  assert.equal(glyph.advance, font.glyphs[base].advance, ch + ' keeps the advance of ' + base);
+  assert.deepEqual(glyph.strokes, [...strokes, ...mark.map((s) => s.map(([x, y]) => [x + dx, y]))], ch + ' is ' + base + ' with its accent centred over it');
+};
+composedAs('ü', 'u', plain(font.glyphs.u.strokes), accentOf('ä', 'a'));
+composedAs('Ü', 'U', plain(font.glyphs.U.strokes), accentOf('Ä', 'A'));
+composedAs('ë', 'e', plain(font.glyphs.e.strokes), accentOf('ä', 'a'));
+composedAs('Ó', 'O', plain(font.glyphs.O.strokes), accentOf('É', 'E'));
+composedAs('ý', 'y', plain(font.glyphs.y.strokes), accentOf('é', 'e'));
+composedAs('ï', 'i', plain(font.glyphs.i.strokes.slice(1)), accentOf('ä', 'a'));
+assert.equal(letterGlyph('ü'), letterGlyph('ü'), 'a composed letter is composed once');
+assert.deepEqual(plain(context.sheetMissing), [], 'composed accented letters not recorded as missing');
+// Every Latin-1 letter with an accent is either lettered with it or named;
+// none is lettered as its bare base letter.
+const latin1 = Array.from({ length: 0x100 - 0xc0 }, (_, i) => String.fromCharCode(0xc0 + i)).filter((ch) => /\p{L}/u.test(ch));
+const reported = [];
+for (const ch of latin1) {
+  const base = ch.normalize('NFD')[0];
+  if (base === ch) continue;
+  const glyph = letterGlyph(ch);
+  assert.notEqual(glyph, font.glyphs[base] && HERSHEY_ROMANS.glyphs[base], ch + ' is not lettered as a bare ' + base);
+  if (glyph === HERSHEY_ROMANS.glyphs['?']) reported.push(ch);
+}
+assert.deepEqual(plain(context.sheetMissing), reported, 'every Latin-1 letter lettered as a question mark is named');
+assert.deepEqual(reported.join(''), 'ÀÂÃÇÈÊÌÎÑÒÔÕÙÛàâãçèêìîñòôõùû', 'grave, circumflex, tilde and cedilla letters are named, not respelt');
+context.sheetMissing.length = 0;
 // Ø, ø, Æ, æ and ß do not decompose under NFD ('ø'.normalize('NFD') is
 // still ø), so they are composed glyphs, never a question mark and never
 // the base letter: Ø is the O crossed by one stroke, æ is a and e joined.

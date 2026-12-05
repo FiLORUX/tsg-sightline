@@ -3153,18 +3153,54 @@
     '\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"', '\u2022': '\u00b7', '\u2219': '\u00b7'
   });
 
+  // Accented letters the data does not carry are composed the way it
+  // composes ä, Ä, é, É, å and Å: the base letter with the accent those
+  // glyphs draw, taken from them in the font's own units and centred over
+  // the base letter's ink, at the height they use for a small or a capital
+  // letter. The i loses its dot under an accent. Only the diaeresis, the
+  // acute and the ring are drawn in the data, so only they are composed
+  // (ü, Ü, ë, á, Ý, ÿ and the like); a letter with any other accent (è, ñ,
+  // ç, ô) is lettered as a question mark and named in the output panel,
+  // because dropping its accent would silently respell the text.
+  const ACCENTS = (() => {
+    const g = HERSHEY_ROMANS.glyphs;
+    const mark = (accented, base) => accented.strokes.slice(base.strokes.length);
+    return Object.freeze({
+      '\u0308': { small: mark(g['\u00e4'], g.a), capital: mark(g['\u00c4'], g.A) },
+      '\u0301': { small: mark(g['\u00e9'], g.e), capital: mark(g['\u00c9'], g.E) },
+      '\u030a': { small: mark(g['\u00e5'], g.a), capital: mark(g['\u00c5'], g.A) }
+    });
+  })();
+  const accentedGlyphs = new Map();
+  function accentedGlyph(ch) {
+    if (accentedGlyphs.has(ch)) return accentedGlyphs.get(ch);
+    const [base, accent, ...rest] = Array.from(ch.normalize('NFD'));
+    let glyph = null;
+    if (accent && !rest.length && Object.hasOwn(ACCENTS, accent) && Object.hasOwn(HERSHEY_ROMANS.glyphs, base) && /\p{L}/u.test(base)) {
+      const capital = base !== base.toLowerCase(), mark = ACCENTS[accent][capital ? 'capital' : 'small'];
+      const xHeight = HERSHEY_ROMANS.metrics.xHeight;
+      // A small letter's own dot stands wholly above the x-height.
+      const strokes = HERSHEY_ROMANS.glyphs[base].strokes.filter((s) => capital || s.some(([, y]) => y >= -xHeight));
+      const centre = (list) => { const xs = list.flat().map(([x]) => x); return (Math.min(...xs) + Math.max(...xs)) / 2; };
+      const dx = centre(strokes) - centre(mark);
+      glyph = Object.freeze({ advance: HERSHEY_ROMANS.glyphs[base].advance, strokes: [...strokes, ...mark.map((s) => s.map(([x, y]) => [x + dx, y]))] });
+    }
+    accentedGlyphs.set(ch, glyph);
+    return glyph;
+  }
+
   // The glyph a character is lettered with: a corrected glyph, the Hershey
-  // glyph, a composed letter, the plain form of a typographic mark, the
-  // letter without its accent (ü as u) or, for anything else, a question
+  // glyph, a composed letter, the plain form of a typographic mark, a
+  // letter composed with its accent or, for anything else, a question
   // mark, which the output panel then names, because a character dropped
-  // without a word would misstate the sheet.
+  // or respelt without a word would misstate the sheet.
   function letterGlyph(ch) {
     const plain = LETTER_ALIASES[ch] ?? ch;
     if (Object.hasOwn(HERSHEY_FIXES, plain)) return HERSHEY_FIXES[plain];
     if (Object.hasOwn(HERSHEY_ROMANS.glyphs, plain)) return HERSHEY_ROMANS.glyphs[plain];
     if (Object.hasOwn(HERSHEY_COMPOSED, plain)) return HERSHEY_COMPOSED[plain];
-    const bare = plain.normalize('NFD').replace(/\p{M}+/gu, '');
-    if (bare.length === 1 && Object.hasOwn(HERSHEY_ROMANS.glyphs, bare)) return HERSHEY_ROMANS.glyphs[bare];
+    const accented = accentedGlyph(plain);
+    if (accented) return accented;
     if (!sheetMissing.includes(ch)) sheetMissing.push(ch);
     return HERSHEY_ROMANS.glyphs['?'];
   }

@@ -205,5 +205,9 @@ drawings, the zero is narrowed to 80 % about its centre so it stands apart
 from the capital O, and Å, å, Ä, ä, Ö, ö, É and é are composed from Hershey
 primitives. Ø, ø, Æ, æ and ß, which Unicode does not decompose, are composed
 in the font's units from the O, o, A, E, a and e strokes and a drawn sharp s,
-so they are lettered as themselves rather than as a substitute spelling;
-`index.html` describes each change.
+so they are lettered as themselves rather than as a substitute spelling.
+Other letters with a diaeresis, an acute or a ring (Ü, ü, Ë, á, Ý and the
+like) are composed from the base letter and the accent those glyphs draw; a
+letter with any other accent is lettered as a question mark and named in the
+output panel rather than respelt without it. `index.html` describes each
+change.
