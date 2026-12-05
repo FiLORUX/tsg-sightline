@@ -353,6 +353,14 @@ try{
     await live(v,'12 · Current');
     assert.equal(assetGets,3);assert.equal(saves,2);assert(viewerGets>=2);assert(invalidations>=2,'push invalidations sent');
     assert.equal(await v.evaluate(()=>localStorage.getItem('tsg-sightline/autosave')),null,'private project not persisted to autosave');
+    // A read-only viewer cannot crop, and its keys change nothing.
+    assert(await v.locator('#action-crop-plan').isDisabled(),'Crop plan locked for a viewer');
+    await v.keyboard.press('Enter');assert.equal(await v.locator('#readout-crop').textContent(),'');await live(v,'12 · Current');
+    // The client, the sheet notes and the crop are not carried by a live
+    // save, so a local change to one is a local source change, never lost.
+    await b.locator('#meta-client').fill('CLIENT A');await live(b,'Local source change');
+    assert(await b.locator('#live-save').isDisabled(),'a source change cannot be saved over the publication');
+    await b.locator('#meta-client').fill('');await live(b,'12 · Current');
     assert.deepEqual(errs,[]);
     console.log('Shared publication: two editors, mobile viewer, live save propagation, retained view, no repeated raster fetch and conflict resolution passed.');
   }finally{await editorA.close();await editorB.close();await viewer.close()}
@@ -369,7 +377,7 @@ try{
     let posted=null;const newId='e'.repeat(32);
     await cp.route('**/view/create',route=>{posted=route.request().postDataJSON();return route.fulfill({status:201,contentType:'application/json',body:JSON.stringify({projectId:newId,sequence:1})})});
     await cp.goto(url);
-    const localProject={...old,background:{href:bg,...old.content},cameras:old.cameras.map((c,i)=>i===0?{...c,chainDetails:{notes:'LOCAL_SECRET'}}:c)};
+    const localProject={...old,background:{href:bg,...old.content},underlay:{crop:{x:10,y:10,width:old.content.width-20,height:old.content.height-20},reference:'ORIGINATOR · DWG NO. · DATE'},cameras:old.cameras.map((c,i)=>i===0?{...c,chainDetails:{notes:'LOCAL_SECRET'}}:c)};
     await cp.locator('#file-project').setInputFiles({name:'local-project.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(localProject))});
     await cp.waitForFunction(()=>document.getElementById('chain-summary').textContent.includes('15 unique chains'));
     await cp.locator('#action-publish').click();
@@ -382,6 +390,11 @@ try{
     assert.match(posted.raster,/^data:image\/png;base64,/);
     assert(!('background' in posted.project));assert(!('vector' in posted.project));
     assert(!JSON.stringify(posted.project).includes('LOCAL_SECRET'));
+    // Only the crop is published, and beyond it the public raster is paper.
+    assert.deepEqual(posted.project.underlay,{crop:localProject.underlay.crop});
+    assert(!JSON.stringify(posted).includes('ORIGINATOR'),'the base drawing reference stays local');
+    const corner=await cp.evaluate(async src=>{const i=new Image();i.src=src;await i.decode();const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const g=c.getContext('2d');g.drawImage(i,0,0);return [...g.getImageData(0,0,1,1).data.slice(0,3)]},posted.raster);
+    assert.deepEqual(corner,[0xf4,0xf2,0xec],'outside the crop the public raster is plain paper');
     assert.match(JSON.stringify(local),/LOCAL_SECRET/);assert.equal(local.publication.projectId,newId);
     await cp.waitForFunction(()=>document.getElementById('publish-link').value.endsWith('#project='+'e'.repeat(32)));
     assert.deepEqual(errs,[]);

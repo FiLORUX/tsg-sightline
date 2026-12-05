@@ -433,6 +433,18 @@ try {
   assert.ok(!('underlay' in firstProject) && !('client' in firstProject.meta) && !('notes' in firstProject.meta), 'nothing new written into an older project');
   await loadText(hall, first);
   assert.equal(await save(hall), first, 'older save round-trips byte for byte');
+  // The same, against a file written by hand in the project format's key
+  // order, so the test does not only compare the app with itself.
+  const handText = JSON.stringify({
+    format: 'camera-plan/6',
+    meta: { production: 'Example Event', venue: 'Example Arena Hall', date: '2026-02-14', revision: 'R7', author: 'Test' },
+    sheet: { paper: 'A1', ratio: 'fit' }, content: plan, pxPerMetre: 10, calibrated: true,
+    scaleEvidence: { status: 'verified', method: 'Synthetic reference', source: 'Synthetic', pxPerMetre: 10 },
+    previs: firstProject.previs, plotRatio: null, background: { href: hallRaster, ...plan }, vector: null, logo: null,
+    cameras: firstProject.cameras, dimensions: [], nextNumber: 5
+  }, null, 2);
+  await loadText(hall, handText);
+  assert.equal(await save(hall), handText, 'a hand-written older project saves byte for byte');
   assert.equal(await hall.locator('#underlay-controls').isVisible(), true, 'crop controls shown with a base drawing');
   assert.equal(await hall.locator('#action-clear-crop').isDisabled(), true, 'Clear crop disabled without a crop');
   assert.equal(await hall.locator('#readout-crop').textContent(), '');
@@ -579,17 +591,146 @@ try {
 
   // A saved crop that does not fit the plan is not applied, is said so, and
   // is saved back unchanged.
-  const outOfPlan = { ...firstProject, underlay: { crop: { x: 1100, y: 0, width: 200, height: 100 } } };
-  await loadText(hall, JSON.stringify(outOfPlan));
+  // A project file with an underlay in its place after `vector`.
+  const withUnderlay = (underlay, base = firstProject) => {
+    const out = {};
+    for (const [k, v] of Object.entries(base)) {
+      out[k] = v;
+      if (k === 'vector') out.underlay = underlay;
+    }
+    return JSON.stringify(out, null, 2);
+  };
+  const outOfPlan = withUnderlay({ crop: { x: 1100, y: 0, width: 200, height: 100 } });
+  await loadText(hall, outOfPlan);
   assert.equal(await hall.locator('#readout-crop').textContent(), 'Saved crop lies outside the plan and is not applied.');
   assert.deepEqual(await rectOf(hall, '#underlay-clip-rect'), [0, 0, 1200, 800], 'an invalid crop cuts nothing');
-  assert.deepEqual(JSON.parse(await save(hall)).underlay, outOfPlan.underlay, 'an invalid crop is saved unchanged');
+  assert.equal(await save(hall), outOfPlan, 'an invalid crop is saved back byte for byte');
+  // An underlay that is not an object drives nothing and is written back.
+  for (const odd of [[], 'text', null]) {
+    const text = withUnderlay(odd);
+    await loadText(hall, text);
+    assert.equal(await hall.locator('#readout-crop').textContent(), '', 'a non-object underlay cuts nothing: ' + JSON.stringify(odd));
+    assert.equal(await save(hall), text, 'a non-object underlay round-trips: ' + JSON.stringify(odd));
+  }
+  // Line breaks a field cannot show are kept until the field is edited.
+  const breaks = JSON.parse(first);
+  breaks.meta = { ...breaks.meta, client: 'CLIENT A\nCLIENT B', notes: 'FIRST NOTE\r\nSECOND NOTE' };
+  const breaksText = JSON.stringify(breaks, null, 2);
+  await loadText(hall, breaksText);
+  assert.equal(await save(hall), breaksText, 'CRLF notes and a client with a line break round-trip byte for byte');
+
+  // A file without a base drawing, opened over one, keeps that drawing's
+  // crop: a crop measured on another drawing would cut the wrong part.
+  await loadText(hall, withUnderlay({ crop: { ...CROP } }));
+  const planless = JSON.parse(withUnderlay({ crop: { x: 0, y: 0, width: 500, height: 400 }, reference: 'OTHER DRAWING' }));
+  planless.background = null;
+  await loadText(hall, JSON.stringify(planless, null, 2));
+  assert.equal(await hall.locator('#readout-crop').textContent(), 'Crop x 31, y 31 · 1138 × 618 px', 'the loaded drawing keeps its crop');
+  assert.deepEqual(JSON.parse(await save(hall)).underlay, { crop: { ...CROP } }, 'the plan-less file brings no underlay');
+
+  // Crop mode drops the camera selection, so Backspace deletes nothing; a
+  // dialog keeps its own Esc; finishing on the whole drawing writes nothing.
+  await loadText(hall, first);
+  const positions = () => hall.locator('#layer-badges title').count();
+  const placed = await positions();
+  await hall.locator('#camera-rows tr').first().click();
+  await hall.locator('#action-crop-plan').click();
+  await hall.locator('#layer-crop').evaluate(() => document.activeElement.blur());
+  await hall.keyboard.press('Backspace');
+  await hall.keyboard.press('Delete');
+  assert.equal(await positions(), placed, 'no position deleted while cropping');
+  await hall.evaluate(() => document.getElementById('owner-dialog').showModal());
+  await hall.keyboard.press('Escape');
+  assert.equal(await hall.evaluate(() => document.getElementById('owner-dialog').open), false, 'Esc closes the dialog');
+  assert.equal(await hall.locator('#action-crop-plan').textContent(), 'Finish crop', 'Esc in a dialog leaves crop mode on');
+  assert.equal(await hall.locator('#action-crop-plan').getAttribute('title'), null, 'no Crop plan tooltip while cropping');
+  await hall.keyboard.press('Enter');
+  assert.equal(await hall.locator('#action-crop-plan').textContent(), 'Crop plan');
+  assert.ok(await hall.locator('#action-crop-plan').getAttribute('title'), 'tooltip restored after cropping');
+  assert.equal(await save(hall), first, 'finishing on the whole drawing writes no crop');
+
+  // A long sheet note keeps 2.5 mm lettering, is never cut, and wraps under
+  // a hanging indent; the notes field grows by a line pitch per line.
+  const longNote = Array.from({ length: 20 }, (_, i) => 'EXAMPLE' + String(i).padStart(2, '0')).join(' ') + '.';
+  assert.equal(longNote.length, 200);
+  const notesLines = () => hall.evaluate(() => [...document.querySelectorAll('#layer-titleblock [data-sheet="notes"] text')].map((n) => ({
+    text: n.textContent, x: +n.getAttribute('x'), y: +n.getAttribute('y'), size: n.getAttribute('font-size') })));
+  const panelHeight = async () => (await assembly(hall)).panel.h;
+  const shortPanel = await panelHeight();
+  await hall.locator('#meta-notes').fill(longNote);
+  const lines = (await notesLines()).slice(1);
+  const own = lines.slice(2);
+  assert.ok(own.length > 1, 'the long note wraps');
+  assert.equal(own.map((l) => l.text).join(' '), '3. ' + longNote, 'the note is printed whole and verbatim');
+  assert.ok(lines.every((l) => l.size === lines[0].size && !l.text.includes('…')), 'one lettering height, nothing cut');
+  assert.ok(own.slice(1).every((l) => l.x > own[0].x && Math.abs(l.x - own[1].x) < 1e-9), 'continuation lines share a hanging indent');
+  assert.ok(lines.every((l, i) => !i || Math.abs(l.y - lines[i - 1].y - 4) < 1e-9), 'every line 4 mm below the last');
+  const expected = (n) => Math.max(9, Math.ceil((7.3 + 4 * (n - 1) + 1.7) / 4.5 - 1e-9) * 4.5);
+  near(await panelHeight() - shortPanel, expected(lines.length) - expected(2), 1e-6, 'the notes field grows with its lines');
+  assert.doesNotMatch(await hall.locator('#readout-plot').textContent(), /Notes does not fit/);
+  await hall.locator('#meta-notes').fill('');
 
   // Remove plan drops the underlay with the drawing.
   await loadText(hall, richText);
   await hall.locator('#action-clear-plan').click();
   assert.equal('underlay' in JSON.parse(await save(hall)), false, 'Remove plan deletes the underlay');
   assert.equal(await hall.locator('#underlay-controls').isVisible(), false, 'crop controls hidden without a base drawing');
+
+  // A supplier's frame line two pixels wide directly beside the crop: the
+  // exported sheet carries only the cropped pixels, and the first output
+  // pixels inside each crop edge hold no frame ink, however far the print
+  // enlarges the raster.
+  const framed = { width: 600, height: 400 }, FRAMED_CROP = { x: 100, y: 50, width: 400, height: 300 };
+  const framedRaster = await hall.evaluate(({ width, height, c }) => {
+    const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+    const g = canvas.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, width, height);
+    g.fillStyle = '#4a4a4a';
+    g.fillRect(c.x - 2, c.y - 2, c.width + 4, 2); g.fillRect(c.x - 2, c.y + c.height, c.width + 4, 2);
+    g.fillRect(c.x - 2, c.y - 2, 2, c.height + 4); g.fillRect(c.x + c.width, c.y - 2, 2, c.height + 4);
+    return canvas.toDataURL('image/png');
+  }, { ...framed, c: FRAMED_CROP });
+  await loadText(hall, JSON.stringify(hallProject({ content: framed, background: { href: framedRaster, ...framed }, sheet: { paper: 'A3', ratio: 'fit' },
+    underlay: { crop: { ...FRAMED_CROP } }, cameras: [], nextNumber: 1 })));
+  const framedSvg = await download(hall, 'action-export-svg');
+  const embedded = framedSvg.match(/<image[^>]*id="layer-background"[^>]*>/)[0];
+  const size = await hall.evaluate(async (href) => { const i = new Image(); i.src = href; await i.decode(); return [i.naturalWidth, i.naturalHeight]; },
+    embedded.match(/href="([^"]+)"/)[1]);
+  assert.deepEqual(size, [FRAMED_CROP.width, FRAMED_CROP.height], 'the export embeds only the cropped pixels');
+  assert.match(embedded, /x="100" y="50" width="400" height="300"/, 'the cropped pixels lie exactly over the crop');
+  const [, fs, , , , fdx, fdy] = framedSvg.match(/id="viewport"[^>]*transform="matrix\(([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+)\)"/).map(Number);
+  const framedPng = await download(hall, 'action-export-png', null);
+  const k = pngInfo(framedPng).width / Number(framedSvg.match(/<svg[^>]*width="([\d.]+)mm"/)[1]);
+  const ox = (x) => (fdx + x * fs) * k, oy = (y) => (fdy + y * fs) * k;
+  const l = ox(FRAMED_CROP.x), r = ox(FRAMED_CROP.x + FRAMED_CROP.width), t = oy(FRAMED_CROP.y), b = oy(FRAMED_CROP.y + FRAMED_CROP.height);
+  assert.ok(r - l > 4 * FRAMED_CROP.width, 'the export enlarges the raster');
+  const edge = [];
+  for (const f of [0.25, 0.5, 0.75]) {
+    const mx = Math.floor(l + (r - l) * f), my = Math.floor(t + (b - t) * f);
+    for (const d of [0, 1]) edge.push([Math.ceil(l) + d, my], [Math.floor(r) - 1 - d, my], [mx, Math.ceil(t) + d], [mx, Math.floor(b) - 1 - d]);
+  }
+  const ink = await hall.evaluate(async ({ b64, points }) => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    return points.map(([x, y]) => Math.min(...g.getImageData(x, y, 1, 1).data.slice(0, 3)));
+  }, { b64: framedPng.toString('base64'), points: edge });
+  assert.ok(ink.every((v) => v >= 250), 'no frame ink inside the crop edges: ' + ink.join(','));
+
+  // A DXF base drawing: linework lying wholly outside the crop is left out
+  // of the exported file, not only hidden by its clip.
+  const line = (y) => ['0', 'LINE', '8', 'EXAMPLE', '10', '0', '20', String(y), '11', '100', '21', String(y)];
+  const dxf = ['0', 'SECTION', '2', 'ENTITIES', ...line(0), ...line(60), '0', 'ENDSEC', '0', 'EOF'].join('\n');
+  await hall.locator('#file-plan').setInputFiles({ name: 'example.dxf', mimeType: 'application/dxf', buffer: Buffer.from(dxf) });
+  await hall.waitForFunction(() => document.querySelectorAll('#layer-vector path').length === 1);
+  const vectorProject = JSON.parse(await save(hall));
+  const runs = () => hall.evaluate(() => document.querySelector('#layer-vector path').getAttribute('d').split('M').length - 1);
+  assert.equal(await runs(), 2, 'both lines drawn in the editor');
+  const { width: vw, height: vh } = vectorProject.content;
+  await loadText(hall, withUnderlay({ crop: { x: 0, y: 0, width: Math.floor(vw), height: Math.floor(vh / 2) } }, vectorProject));
+  const vectorSvg = await download(hall, 'action-export-svg');
+  const exported = vectorSvg.match(/<g id="layer-vector"[^>]*>(.*?)<\/g>/s)[1];
+  assert.equal((exported.match(/d="([^"]*)"/)[1].match(/M/g) || []).length, 1, 'the line outside the crop is not in the export');
+  assert.equal(await runs(), 2, 'the editor still holds the whole drawing');
   await hall.context().close();
 
   assert.deepEqual(errors, []);
