@@ -155,7 +155,9 @@ try {
   assert.ok(grip, 'telescope grip drawn for the editor');
   const gx = grip.x + grip.width / 2, gy = grip.y + grip.height / 2;
   await page.mouse.move(gx, gy); await page.mouse.down();
-  await page.mouse.move(gx + 40, gy + 30, { steps: 4 });
+  // A short drag: the 143.7 m plan prints at 1:500 on A1 once the view
+  // title's height is reserved, so a screen pixel spans more of the floor.
+  await page.mouse.move(gx + 16, gy + 12, { steps: 4 });
   const mid = Number(await page.locator('#cam-reach').inputValue());
   assert.ok(mid > 2.6 && mid < 13.72, 'intermediate extension ' + mid);
   assert.match(await page.locator('#layer-handles [data-live="telescope"] text').textContent(), /^\d+(\.\d+)? m$/, 'live extension dimension');

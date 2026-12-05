@@ -106,6 +106,13 @@ const sheet = (page) => page.evaluate(() => {
       return { x: Math.min(x1, x2) - w / 2, y: Math.min(y1, y2) - w / 2, w: Math.abs(x2 - x1) + w, h: Math.abs(y2 - y1) + w, x1, y1, x2, y2, width: w };
     }),
     viewport: toMm(rect(document.getElementById('paper-rect'))),
+    // The view boundary and the view title under the drawing, in millimetres.
+    viewFrame: (() => { const n = document.querySelector('#layer-viewframe [data-sheet="view-frame"]'); return n && { ...rect(n), stroke: +n.getAttribute('stroke-width') }; })(),
+    viewTitle: box(document.querySelector('#layer-titleblock [data-sheet="view-title"]')),
+    viewName: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="view-name"]'); return n && { text: n.getAttribute('aria-label'), h: +n.dataset.height }; })(),
+    viewScale: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="view-scale"]'); return n && { text: n.getAttribute('aria-label'), h: +n.dataset.height }; })(),
+    viewId: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="view-id"]'); return n && { text: n.getAttribute('aria-label'), ink: n.sheetInk }; })(),
+    viewBubble: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="view-bubble"]'); return n && { cx: +n.getAttribute('cx'), cy: +n.getAttribute('cy'), r: +n.getAttribute('r') }; })(),
     centring: [...layer.querySelectorAll('[data-sheet="centring"]')].map((n) => +n.getAttribute('stroke-width')),
     trims: layer.querySelectorAll('[data-sheet="trim"]').length,
     size: layer.querySelector('[data-sheet="size"]')?.getAttribute('aria-label'),
@@ -163,6 +170,40 @@ const sheet = (page) => page.evaluate(() => {
 });
 const pad = (r, d) => ({ x: r.x - d, y: r.y - d, w: r.w + 2 * d, h: r.h + 2 * d });
 const readout = (page) => page.locator('#readout-plot').textContent();
+// The view boundary and the view title on every A-format at every offered
+// scale: the boundary is the drawing's edge at 0.25 mm, the title repeats
+// the block's Document type and Scale values verbatim, its identifier is
+// centred in its bubble, and it stands in the free area, under the plan,
+// clear of the furniture.
+async function checkViewTitle(page, label) {
+  for (const paper of Object.keys(ISO_216)) {
+    await page.locator('#sheet-paper').selectOption(paper);
+    for (const scale of SCALES) {
+      await page.locator('#sheet-ratio').selectOption(scale);
+      const s = await sheet(page), at = `${label} ${paper} ${scale}`;
+      const fits = !/Does not fit/.test(await readout(page));
+      assert.ok(s.viewFrame, at + ' view boundary drawn');
+      for (const k of ['x', 'y', 'w', 'h']) near(s.viewFrame[k], s.viewport[k], 1e-3, `${at} view boundary on the drawing's edge (${k})`);
+      assert.equal(s.viewFrame.stroke, 0.25, at + ' view boundary 0.25 mm');
+      const value = (caption) => { const i = s.blockInk.findIndex((n) => n.text === caption); return s.blockInk[i + 1].text; };
+      assert.equal(s.viewName.text, value('Document type'), at + ' view title is the Document type');
+      assert.equal(s.viewScale.text, value('Scale'), at + ' view scale is the Scale value');
+      assert.equal(s.viewId.text, '1', at + ' view identifier');
+      const ink = s.viewId.ink.reduce((u, g) => ({ x0: Math.min(u.x0, g.x), x1: Math.max(u.x1, g.x + g.w), y0: Math.min(u.y0, g.y), y1: Math.max(u.y1, g.y + g.h) }),
+        { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
+      near((ink.x0 + ink.x1) / 2, s.viewBubble.cx, 0.05, at + ' identifier centred across its bubble');
+      near((ink.y0 + ink.y1) / 2, s.viewBubble.cy, 0.05, at + ' identifier centred down its bubble');
+      const assemblyTop = Math.min(s.panel.y, s.block.y, s.revisions.y);
+      const area = s.arrangement === 'band'
+        ? { x: s.frame.x + 10, y: s.frame.y + 10, w: s.frame.w - 20, h: assemblyTop - 10 - (s.frame.y + 10) }
+        : { x: s.frame.x + 10, y: s.frame.y + 10, w: s.block.x - 10 - (s.frame.x + 10), h: s.frame.h - 20 };
+      assert.ok(inside(s.viewTitle, area), at + ' view title inside the free area');
+      for (const part of ['block', 'panel', 'revisions']) assert.ok(!intersects(s.viewTitle, s[part]), `${at} view title clear of the ${part}`);
+      if (fits) assert.ok(s.viewTitle.y >= s.drawing.y + s.drawing.h + 4 - 1e-3, at + ' view title 4 mm under the plan');
+    }
+  }
+  await page.locator('#sheet-ratio').selectOption('fit');
+}
 // The text a layer letters, from the aria-label each stroked line carries.
 const lettered = (page, selector) => page.locator(selector).evaluate((n) => [...n.querySelectorAll('[data-lettering]')].map((t) => t.getAttribute('aria-label')).join('\n'));
 const pngInfo = (bytes) => {
@@ -187,11 +228,13 @@ try {
   assert.deepEqual(offered, SCALES, 'recommended scales only');
   assert.deepEqual(await page.locator('#sheet-paper option').evaluateAll((n) => n.map((o) => o.value)), ['A4', 'A3', 'A2', 'A1', 'A0'], 'A-formats only');
 
-  // The live plan's proportions on A1, Fit to paper: 1:200, above the band.
+  // The live plan's proportions, uncropped, on A1, Fit to paper: 1:500,
+  // above the band. At 1:200 the drawing is 478.6 mm tall, and the view
+  // the 16.5 mm view title leaves under it is 474.5 mm.
   let s = await sheet(page);
-  assert.equal(s.ratio, '200', 'A1 fit prints at 1:200');
-  assert.match(await readout(page), /^Prints at 1:200 on A1 landscape, 841 by 594 mm\./);
-  assert.match(await readout(page), /Base drawing prints at 85 ppi at this scale; 300 ppi or a vector drawing is needed for a sharp print\./);
+  assert.equal(s.ratio, '500', 'A1 fit prints at 1:500');
+  assert.match(await readout(page), /^Prints at 1:500 on A1 landscape, 841 by 594 mm\./);
+  assert.match(await readout(page), /Base drawing prints at 212 ppi at this scale; 300 ppi or a vector drawing is needed for a sharp print\./);
 
   // Every A-format: ISO 216 size and orientation, ISO 5457 borders and frame,
   // ISO 7200 title block in the bottom right corner, nothing on the drawing.
@@ -243,11 +286,12 @@ try {
       assert.ok(s.panel.h >= 45 + 18 - 1e-6, paper + ' band holds the block, the header and the revision');
       assert.ok(s.scale.y >= s.panel.y && s.scale.y + s.scale.h <= s.panel.y + 18 && s.scale.x >= s.panel.x + 1.2 - 1e-6, paper + ' scale bar is the panel\'s first row');
     }
-    // The drawing keeps the same clearance above, to the frame, as below, to
-    // the furniture's top edge (or to the frame, beside a column).
+    // The drawing and its view title are centred together: the drawing
+    // stands as far below the frame as the title's bubble stands above the
+    // furniture's top edge (or above the frame, beside a column).
     const assemblyTop = Math.min(s.panel.y, s.block.y, s.revisions.y);
     const below = s.arrangement === 'band' ? assemblyTop : s.frame.y + s.frame.h;
-    near(s.viewport.y - s.frame.y, below - (s.viewport.y + s.viewport.h), 1e-3, paper + ' equal clearance above and below the drawing');
+    near(s.viewport.y - s.frame.y, below - (s.viewTitle.y + s.viewTitle.h), 1e-3, paper + ' equal clearance above the drawing and below its title');
     assert.ok(s.viewport.y - s.frame.y >= 10 - 1e-6, paper + ' at least 10 mm from the frame');
     // The size designation stands in the bottom border's outer 5 mm, 7 mm
     // clear of the numerals sideways. The tool line and its mark stand in
@@ -321,6 +365,7 @@ try {
     assert.ok(!s.transparent, paper + ' no transparency in the furniture');
   }
   assert.ok(s.gridLabels.includes('24') && s.gridLabels.includes('R'), 'A0 grid runs to 24 and R');
+  await checkViewTitle(page, 'uncropped');
 
   // The operator's own text keeps clear of the block's captions and rules:
   // a drawing number with an accented capital, descenders and brackets, and
@@ -376,7 +421,7 @@ try {
   // A fixed scale that does not fit names the smallest sheet that does.
   await page.locator('#sheet-paper').selectOption('A3');
   await page.locator('#sheet-ratio').selectOption('200');
-  assert.match(await readout(page), /Does not fit A3 at 1:200; smallest sheet that fits: A1\./);
+  assert.match(await readout(page), /Does not fit A3 at 1:200; smallest sheet that fits: A0\./);
   // Its output cuts the plan at the frame's free area, clear of the title
   // block and the panel, instead of running under them and off the paper.
   const over = await download(page, 'action-export-svg');
@@ -389,9 +434,17 @@ try {
     const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
     return [...doc.querySelectorAll('[data-sheet="area-clip"] > *')].map((n) => n.id);
   }, over);
-  for (const id of ['paper-rect', 'layer-background', 'layer-cones', 'layer-symbols', 'layer-badges']) assert.ok(clipped.includes(id), id + ' cut at the free area');
+  for (const id of ['paper-rect', 'layer-background', 'layer-cones', 'layer-viewframe', 'layer-symbols', 'layer-badges']) assert.ok(clipped.includes(id), id + ' cut at the free area');
+  // The cut is the view, the free area less the view title's 16.5 mm at its
+  // foot, so the plan never runs under its own title.
+  const overTop = Math.min(s.panel.y, s.block.y, s.revisions.y);
+  const view = s.arrangement === 'band'
+    ? { x: s.frame.x + 10, y: s.frame.y + 10, w: s.frame.w - 20, h: overTop - 10 - (s.frame.y + 10) - 16.5 }
+    : { x: s.frame.x + 10, y: s.frame.y + 10, w: s.block.x - 10 - (s.frame.x + 10), h: s.frame.h - 20 - 16.5 };
+  for (const k of ['x', 'y', 'w', 'h']) near(cut[k], view[k], 1e-3, 'the cut is the view (' + k + ')');
+  assert.ok(s.viewTitle.y + s.viewTitle.h <= overTop - 10 + 1e-3 && s.viewTitle.y >= view.y + view.h - 1e-3, 'an overflowing plan keeps its view title in the free area, under the cut');
   await page.locator('#sheet-ratio').selectOption('fit');
-  assert.equal((await sheet(page)).ratio, '500', 'A3 fit prints at 1:500');
+  assert.equal((await sheet(page)).ratio, '1000', 'A3 fit prints at 1:1000');
   assert.doesNotMatch(await download(page, 'action-export-svg'), /sheet-area-clip/, 'a sheet that fits is not cut');
 
   // Beside Print / PDF, the one line a print shop needs about the ink.
@@ -402,7 +455,11 @@ try {
   const svg = await download(page, 'action-export-svg');
   assert.match(svg, /<svg[^>]* width="841mm"/); assert.match(svg, /<svg[^>]* height="594mm"/);
   assert.match(svg, /viewBox="0 0 841 594"/);
-  assert.match(svg, /aria-label="1:200 · REF\. SPAN"/, 'Scale field holds the ratio under its caption');
+  assert.match(svg, /aria-label="1:500 · REF\. SPAN"/, 'Scale field holds the ratio under its caption');
+  // The view boundary and the view title travel with the file.
+  assert.match(svg, /<g id="layer-viewframe"[^>]*>.*?data-sheet="view-frame"/s, 'the export carries the view boundary');
+  assert.match(svg, /data-sheet="view-title"/, 'the export carries the view title');
+  assert.equal((svg.match(/aria-label="1:500 · REF\. SPAN"/g) || []).length, 2, 'the Scale value in the block and in the view title');
   assert.match(svg, /clip-path="url\(#drawing-clip\)"/, 'coverage clipped to the drawing');
   assert.match(svg, /^<svg[^>]*><!-- Sheet lettering: Hershey Simplex Roman, after Dr\. A\. V\. Hershey, U\. S\. National Bureau of Standards \(NBS\); data format by James Hurt, Cognition, Inc\. -->/, 'the file credits the lettering');
   const furnitureText = await page.evaluate((text) => {
@@ -411,9 +468,23 @@ try {
   }, svg);
   assert.deepEqual(furnitureText, [0, 0, 0], 'no text elements in the exported furniture');
   await page.locator('#sheet-paper').selectOption('A3');
-  const png = pngInfo(await download(page, 'action-export-png', null));
+  const pngBytes = await download(page, 'action-export-png', null);
+  const png = pngInfo(pngBytes);
   assert.deepEqual([png.width, png.height], [4961, 3508], 'PNG at 300 ppi of A3');
   assert.deepEqual(png.phys, [11811, 11811, 1], 'PNG records 300 ppi');
+  // The PNG carries the view boundary: just outside the drawing's edge,
+  // where only the boundary's outer half can be, the pixels are inked.
+  const a3 = await sheet(page);
+  const edgeInk = await page.evaluate(async ({ b64, points }) => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    return points.map(([x, y]) => Math.max(...g.getImageData(Math.floor(x), Math.floor(y), 1, 1).data.slice(0, 3)));
+  }, { b64: pngBytes.toString('base64'), points: [
+    [a3.viewFrame.x - 0.06, a3.viewFrame.y + a3.viewFrame.h / 2], [a3.viewFrame.x + a3.viewFrame.w / 2, a3.viewFrame.y - 0.06],
+    [a3.viewFrame.x + a3.viewFrame.w + 0.06, a3.viewFrame.y + a3.viewFrame.h / 2], [a3.viewFrame.x + a3.viewFrame.w / 2, a3.viewFrame.y + a3.viewFrame.h + 0.06]
+  ].map(([x, y]) => [x * png.width / 420, y * png.height / 297]) });
+  assert.ok(edgeInk.every((v) => v < 160), 'the PNG carries the view boundary on all four edges: ' + edgeInk.join(','));
   await page.locator('#sheet-paper').selectOption('A1');
   await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   assert.equal(await page.locator('#print-page').textContent(),
@@ -426,12 +497,21 @@ try {
       .filter(Boolean).map((id) => [id, !!root.querySelector('#' + CSS.escape(id)), document.querySelectorAll('[id="' + id + '"]').length]);
   });
   assert.ok(refs.some(([id]) => id === 'print-drawing-clip'), 'print copy clips coverage to its own drawing clip');
+  assert.deepEqual(await page.evaluate(() => ['view-frame', 'view-title'].map((k) => document.querySelectorAll(`#print-sheet [data-sheet="${k}"]`).length)), [1, 1],
+    'the print sheet carries the view boundary and the view title');
   for (const [id, own, count] of refs) assert.ok(own && count === 1, 'print reference ' + id + ' resolves inside the print copy only');
   const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1');
   const boxes = [...pdf.matchAll(/\/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]/g)].map((m) => [Number(m[1]), Number(m[2])]);
   assert.equal(boxes.length, 1, 'one page');
   near(boxes[0][0], 841 / 25.4 * 72, 0.5, 'PDF page width A1'); near(boxes[0][1], 594 / 25.4 * 72, 0.5, 'PDF page height A1');
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+
+  // The view boundary and the view title are laid out the same on every
+  // render.
+  const furnitureNow = () => page.evaluate(() => ['layer-titleblock', 'layer-viewframe'].map((id) => document.getElementById(id).innerHTML));
+  const once = await furnitureNow();
+  await page.locator('#meta-date').evaluate((n) => n.dispatchEvent(new Event('input')));
+  assert.deepEqual(await furnitureNow(), once, 'the title block and the view boundary render byte for byte the same twice');
 
   // Many cameras on one mount: the key wraps the numbers onto further lines
   // of its row and never cuts one short.
@@ -462,7 +542,7 @@ try {
   assert.equal(await legacy.locator('#sheet-ratio').inputValue(), '250', 'saved ratio shown');
   assert.equal(await legacy.locator('#sheet-ratio option[value="250"]').textContent(), '1:250 (saved; not an ISO 5455 scale, prints as Fit to paper)');
   assert.equal(await legacy.locator('#sheet-ratio option[value="250"]').isDisabled(), true);
-  assert.equal((await sheet(legacy)).ratio, '200', 'legacy ratio printed as Fit to paper');
+  assert.equal((await sheet(legacy)).ratio, '500', 'legacy ratio printed as Fit to paper');
   assert.equal(JSON.parse(await download(legacy, 'action-save-project')).sheet.ratio, '250', 'saved ratio not rewritten');
   await legacy.locator('#sheet-ratio').selectOption('500');
   assert.equal(await legacy.locator('#sheet-ratio option[value="250"]').count(), 0, 'legacy entry gone after a choice');
@@ -510,6 +590,12 @@ try {
   assert.ok(inside(s.drawing, s.frame) && !intersects(s.drawing, s.block), 'draft drawing inside the frame and off the title block');
   for (const part of ['key', 'notes']) assert.ok(!intersects(s[part], s.drawing) && !intersects(s[part], s.block), 'draft ' + part + ' clear');
   assert.match(await lettered(draft, '#layer-titleblock'), /DRAFT \/ NOT TO SCALE/);
+  // Without a base drawing the view title names a position study, and on
+  // A4 it stays at 3.5 mm or larger, never cut.
+  assert.deepEqual([s.viewName.text, s.viewScale.text], ['POSITION STUDY · NO BASE DRAWING', 'DRAFT / NOT TO SCALE'], 'A4 view title of a position study');
+  assert.ok(s.viewName.h >= 3.5, 'A4 position study title at 3.5 mm or larger: ' + s.viewName.h);
+  assert.ok(![s.viewName.text, s.viewScale.text].some((t) => t.includes('\u2026')), 'A4 view title never cut');
+  assert.ok(s.viewFrame && inside(s.viewTitle, s.frame), 'a position study has its boundary and title too');
   await draft.context().close();
 
 
@@ -640,6 +726,8 @@ try {
   assert.equal(await hall.locator('#action-crop-plan').textContent(), 'Finish crop');
   assert.equal(await hall.locator('#hint').textContent(), 'Drag the corners or edges to the drawing area. Enter to finish, Esc to cancel.');
   assert.deepEqual(await rectOf(hall, '#underlay-clip-rect'), [0, 0, 1200, 800], 'the whole drawing shows while cropping');
+  const frameShown = () => hall.locator('#layer-viewframe').evaluate((n) => getComputedStyle(n).display !== 'none');
+  assert.equal(await frameShown(), false, 'the view boundary is hidden while the crop is edited');
   const centre = async (selector) => { const b = await hall.locator(selector).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
   let [hx, hy] = await centre('[data-crop-handle="nw"]');
   await hall.mouse.move(hx, hy); await hall.mouse.down(); await hall.mouse.move(hx + 37.3, hy + 21.7, { steps: 6 }); await hall.mouse.up();
@@ -650,6 +738,7 @@ try {
   assert.deepEqual(await cropReadout(), [dragged[0], dragged[1], dragged[2] - 10, dragged[3] - 1], 'arrows nudge the focused handle by 10 and 1');
   await hall.keyboard.press('Escape');
   assert.equal(await hall.locator('#action-crop-plan').textContent(), 'Crop plan');
+  assert.equal(await frameShown(), true, 'the view boundary is back after the crop is left');
   assert.equal(await hall.locator('#readout-crop').textContent(), '', 'Esc leaves no crop');
   assert.equal(await save(hall), first, 'a cancelled crop changes nothing');
 
@@ -744,8 +833,9 @@ try {
   // block, the scale bar outboard, the graduation on the grid band.
   // The ruled panel starts at the key; a scale bar at its head adds its
   // 12 mm and the 5 mm above the key.
+  // The view: the free area less the view title's 16.5 mm at its foot.
   const freeArea = (a) => {
-    const top = Math.min(a.block.y, a.panel.y) - 10;
+    const top = Math.min(a.block.y, a.panel.y) - 10 - 16.5;
     return { x: a.frame.x + 10, y: a.frame.y + 10, r: a.frame.x + a.frame.w - 10, b: top };
   };
   const STANDARD = [20, 50, 100, 200, 500, 1000, 2000, 5000];
@@ -765,10 +855,14 @@ try {
     assert.ok(a.scale.x >= a.panel.x + 1.2 - 1e-6 && a.scale.x + a.scale.w <= a.panel.x + a.panel.w - 1.2 && a.scale.y >= a.panel.y && a.scale.y + a.scale.h <= a.panel.y + 18 && a.panel.y + 18 <= a.key.y + 1e-6,
       paper + ' scale bar in the panel\'s first row, above the key');
   }
+  await checkViewTitle(hall, 'cropped');
+  await hall.locator('#sheet-paper').selectOption('A3');
 
   // The exported PNG: outside the crop the sheet is paper white, the
-  // supplier's frame line and title band included; without a crop the band
-  // keeps its exact grey, with no coverage tint.
+  // supplier's frame lines and title band included; without a crop the band
+  // keeps its exact grey, with no coverage tint. The inner frame line lies
+  // directly beside the crop, under the view boundary's outer half, so the
+  // outer one at 8 px stands for both.
   const samplePng = async (page, points) => {
     const svgText = await download(page, 'action-export-svg');
     const [, sv, , , , dx, dy] = svgText.match(/id="viewport"[^>]*transform="matrix\(([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+)\)"/).map(Number);
@@ -781,7 +875,7 @@ try {
       return points.map(([x, y]) => '#' + [...g.getImageData(Math.floor(x), Math.floor(y), 1, 1).data.slice(0, 3)].map((n) => n.toString(16).padStart(2, '0')).join(''));
     }, { b64: bytes.toString('base64'), points: points.map(([x, y]) => [(dx + x * sv) * k, (dy + y * sv) * k]) });
   };
-  const outside = [[600, 675], [1140, 690], [30.5, 400], [600, 30.5], [15, 400]];
+  const outside = [[600, 675], [1140, 690], [8.5, 400], [600, 8.5], [15, 400]];
   assert.deepEqual(await samplePng(hall, outside), outside.map(() => '#ffffff'), 'outside the crop the sheet is paper white');
   await loadText(hall, first);
   await hall.locator('#sheet-paper').selectOption('A3');
@@ -961,10 +1055,12 @@ try {
   const ox = (x) => (fdx + x * fs) * k, oy = (y) => (fdy + y * fs) * k;
   const l = ox(FRAMED_CROP.x), r = ox(FRAMED_CROP.x + FRAMED_CROP.width), t = oy(FRAMED_CROP.y), b = oy(FRAMED_CROP.y + FRAMED_CROP.height);
   assert.ok(r - l > 4 * FRAMED_CROP.width, 'the export enlarges the raster');
-  const edge = [];
+  // The view boundary's inner half (0.125 mm) is ink by design; the
+  // first pixels beyond it must hold no frame ink.
+  const edge = [], inset = Math.ceil(0.125 * k);
   for (const f of [0.25, 0.5, 0.75]) {
     const mx = Math.floor(l + (r - l) * f), my = Math.floor(t + (b - t) * f);
-    for (const d of [0, 1]) edge.push([Math.ceil(l) + d, my], [Math.floor(r) - 1 - d, my], [mx, Math.ceil(t) + d], [mx, Math.floor(b) - 1 - d]);
+    for (const d of [inset, inset + 1]) edge.push([Math.ceil(l) + d, my], [Math.floor(r) - 1 - d, my], [mx, Math.ceil(t) + d], [mx, Math.floor(b) - 1 - d]);
   }
   const ink = await hall.evaluate(async ({ b64, points }) => {
     const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();

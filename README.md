@@ -39,9 +39,11 @@ before anyone unloads a truck.
   the way CAD software records itself on a sheet; the heading names the document.
   A base drawing can be cropped to its drawing area, so its own frame and title
   block stay off the sheet; the project file keeps the whole drawing, and exports
-  and the public view carry only the cropped part. The panel below the mount key
-  holds the numbered notes and, when filled in, the client and a reference to the
-  base drawing. A revision table stands on the title block, with the columns
+  and the public view carry only the cropped part. The view is bounded by a
+  0.25 mm line on its edge, and a view title stands under it: a bubble numbered
+  1, the document type and the scale, after the NCS view title. The panel below
+  the mount key holds the numbered notes and, when filled in, the client and a
+  reference to the base drawing. A revision table stands on the title block, with the columns
   Rev., Description, Date and By: the revision's code, the description after
   its " · ", the date of issue and the author, the newest row next to the block.
   Where the panel beside it is taller, the table fills that height with empty

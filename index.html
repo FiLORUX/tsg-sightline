@@ -386,6 +386,7 @@
         <g id="layer-vector" pointer-events="none" clip-path="url(#underlay-clip)"></g>
         <g id="layer-cones" pointer-events="none" clip-path="url(#drawing-clip)"></g>
         <g id="layer-envelopes" pointer-events="none" clip-path="url(#drawing-clip)"></g>
+        <g id="layer-viewframe" pointer-events="none"></g>
         <g id="layer-symbols"></g>
         <g id="layer-badges"></g>
         <g id="layer-dimensions" pointer-events="none"></g>
@@ -1341,6 +1342,7 @@
     vector: el('layer-vector'),
     cones: el('layer-cones'),
     envelopes: el('layer-envelopes'),
+    viewframe: el('layer-viewframe'),
     symbols: el('layer-symbols'),
     badges: el('layer-badges'),
     dimensions: el('layer-dimensions'),
@@ -1509,10 +1511,15 @@
      The base drawing (the client's raster, a DXF or bare plotting paper) keeps
      its own coordinates. It is placed at the print scale in the free area of
      the frame, centred, clear of the title block and of a 180 mm panel that
-     carries the scale bar, the mount key and the notes. The furniture is drawn
-     in groups whose transform turns millimetres into drawing units, so the
-     editor, both exports and the browser's PDF show one and the same sheet,
-     and a millimetre on the print is a millimetre. */
+     carries the scale bar, the mount key and the notes. The view is bounded
+     by a 0.25 mm line on its edge (the crop, the raster's or the DXF's edge,
+     or the edge of a position study's content), the way a CAD viewport is
+     plotted, so the plan reads as one framed view on the sheet rather than
+     an image floating in it, and a view title stands under it: an
+     identifier bubble, the document type and the scale. The furniture is
+     drawn in groups whose transform turns millimetres into drawing units, so
+     the editor, both exports and the browser's PDF show one and the same
+     sheet, and a millimetre on the print is a millimetre. */
 
   // Trimmed sizes as printed, width by height: A4 is the one portrait sheet.
   const PAPERS = { A4: [210, 297], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] };
@@ -1551,6 +1558,18 @@
   // registry's 64 by 48 view box), 1.5 mm in from the cell's rule and 1.5 mm
   // before its label. Drawing and measuring use the same figures.
   const PANEL = { w: 180, scale: 18, scaleInset: 3.25, row: 9, step: 4.5, line: 4, field: 9, icon: { inset: 1.5, w: 8, h: 6, gap: 1.5 } };
+  // The view title under the drawing, after the NCS / US Army A/E/C Graphics
+  // Standard (R2.2 §4.2.3): an identifier bubble at the left end of a title
+  // line, the title on the line, the scale under it. Millimetres on paper:
+  // the title line stands gap + rise below the drawing, the bubble (12 mm
+  // across) reaches drop below the line, the title is lettered at 5 mm
+  // titleLift above the line and the scale at 2.5 mm scaleDrop below it,
+  // both indent from the bubble's left edge. The view boundary itself is
+  // drawn at frame (0.25 mm, the ISO 128 thin line).
+  const VIEW_TITLE = { gap: 4, rise: 6.5, drop: 6, bubble: 12, indent: 14, line: 0.5, title: 5, scale: 2.5,
+    titleLift: 1.5, scaleDrop: 4, frame: 0.25 };
+  // The height the title takes under the drawing, reserved in the layout.
+  VIEW_TITLE.height = VIEW_TITLE.gap + VIEW_TITLE.rise + VIEW_TITLE.drop; // 16.5
 
   // The plan's own extent beyond the drawing (badges, symbols, dimensions),
   // in drawing units, measured after each render so the fit can include it.
@@ -1908,9 +1927,15 @@
   //     its header and the revision, ready for the next revisions by hand.
   //     Stacked, the table is R tall and the panel stands on it.
   //   - The drawing's free area keeps 10 mm from the frame and 10 mm from
-  //     the assembly, the same clearance on every side, and the drawing is
-  //     centred in it, so it stands as far below the frame's top edge as
-  //     above the assembly's top edge.
+  //     the assembly, the same clearance on every side. The view title takes
+  //     VIEW_TITLE.height (16.5 mm) at the foot of it, and the rest is the
+  //     view, the room the drawing is fitted to and centred in. The drawing
+  //     and its title are therefore centred together: the drawing stands as
+  //     far below the frame's top edge as the title's bubble stands above
+  //     the assembly's top edge (or above the frame, beside a column).
+  //   - The title stands under the drawing, or under the plan's extent
+  //     where a badge or symbol reaches below it, from the drawing's left
+  //     edge, kept inside the free area with room for its lettering.
   function sheetFor(paperId, setting) {
     const paper = paperId in PAPERS ? paperId : 'A3';
     const [W, H] = PAPERS[paper];
@@ -1942,17 +1967,19 @@
     const revisions = beside ? { x: block.x, y: band.y, w: REVISION.w, h: bandHeight - SHEET.block.h } : stacked;
     arrangements.push({ side: 'band', panel: band, revisions,
       area: { x: inner.x, y: inner.y, w: right - SHEET.clear - inner.x, h: Math.max(1, band.y - SHEET.gap - inner.y) } });
+    // The view: the free area less the title's height at its foot.
+    for (const a of arrangements) a.view = { x: a.area.x, y: a.area.y, w: a.area.w, h: Math.max(1, a.area.h - VIEW_TITLE.height) };
 
     // Drawing millimetres per drawing unit: from the ratio on a trusted scale,
     // from the free area otherwise.
-    const fitScale = (a) => Math.min(a.area.w / extent.w, a.area.h / extent.h);
+    const fitScale = (a) => Math.min(a.view.w / extent.w, a.view.h / extent.h);
     const atRatio = (ratio) => 1000 / (ratio * state.pxPerMetre);
     const holds = (a, s) => fitScale(a) >= s * (1 - 1e-9);
     const widest = arrangements.reduce((best, a) => (fitScale(a) > fitScale(best) + 1e-12 ? a : best));
-    // Between arrangements that both hold the scale, the one whose free area
-    // is shaped most like the drawing: a long hall above a band along the
+    // Between arrangements that both hold the scale, the one whose view is
+    // shaped most like the drawing: a long hall above a band along the
     // foot, a tall studio beside the column, and the least empty paper.
-    const misfit = (a) => Math.abs(Math.log((a.area.w / a.area.h) / (extent.w / extent.h)));
+    const misfit = (a) => Math.abs(Math.log((a.view.w / a.view.h) / (extent.w / extent.h)));
     const holding = (s) => arrangements.filter((a) => holds(a, s)).sort((a, b) => misfit(a) - misfit(b))[0];
     const legacy = legacyRatio(setting);
     const fixed = Number(setting) > 0 && !legacy ? Number(setting) : null;
@@ -1969,10 +1996,11 @@
       fits = holds(pick, s);
     }
     // The drawing (the crop, or the whole base drawing) is centred in the
-    // free area, so its clearances match left and right, top and bottom. A
-    // badge or symbol beyond its edge moves it only as far as it takes to
-    // keep that annotation inside the free area too; where the plan's whole
-    // extent cannot fit, the extent is centred instead.
+    // view, so its clearances match left and right, top and bottom, the
+    // title's reserve counted with the drawing. A badge or symbol beyond its
+    // edge moves it only as far as it takes to keep that annotation inside
+    // the view too; where the plan's whole extent cannot fit, the extent is
+    // centred instead. The view is as wide as the free area.
     const v = underlayRect();
     const centre = (start, room, vStart, vSize, eStart, eSize) => {
       const at = start + (room - vSize * s) / 2 - vStart * s;
@@ -1980,13 +2008,25 @@
       return lo <= hi + 1e-9 ? clamp(at, lo, Math.max(lo, hi)) : start + (room - eSize * s) / 2 - eStart * s;
     };
     const dx = centre(pick.area.x, pick.area.w, v.x, v.w, extent.x, extent.w);
-    const dy = centre(pick.area.y, pick.area.h, v.y, v.h, extent.y, extent.h);
+    const dy = centre(pick.view.y, pick.view.h, v.y, v.h, extent.y, extent.h);
     // The scale bar is the panel's first row, inset like the panel's text.
     const scaleBar = trusted ? { x: pick.panel.x + 1.2, y: pick.panel.y + PANEL.scaleInset } : null;
+    const drawing = { x: dx + v.x * s, y: dy + v.y * s, w: v.w * s, h: v.h * s };
+    // The view title's anchor: the title line 10.5 mm below the lower of
+    // the drawing's and the plan extent's bottom edges, held in the view
+    // where an overflowing plan runs past it. It starts at the drawing's
+    // left edge, as far left as needed to leave both strings room at the
+    // smallest height they may take, so a fixed string is never cut.
+    const area = pick.area, view = pick.view;
+    let base = Math.max(drawing.y + drawing.h, dy + (extent.y + extent.h) * s);
+    if (!fits) base = Math.min(base, view.y + view.h);
+    const lettering = Math.max(measureText(documentType(), 2.5), measureText(scaleValue({ trusted, ratio }), 2.5));
+    const room = Math.max(60, VIEW_TITLE.indent + lettering + 2);
+    const x0 = clamp(drawing.x, area.x, Math.max(area.x, area.x + area.w - room));
+    const title = { x0, base, lineY: base + VIEW_TITLE.gap + VIEW_TITLE.rise, maxW: area.x + area.w - (x0 + VIEW_TITLE.indent) - 2 };
     return {
-      paper, W, H, landscape: W > H, frame, block, panel: pick.panel, revisions: pick.revisions, table, area: pick.area, side: pick.side, size,
-      scaleBar, trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent,
-      drawing: { x: dx + v.x * s, y: dy + v.y * s, w: v.w * s, h: v.h * s }
+      paper, W, H, landscape: W > H, frame, block, panel: pick.panel, revisions: pick.revisions, table, area, view, side: pick.side, size,
+      scaleBar, trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent, drawing, title
     };
   }
 
@@ -3589,6 +3629,46 @@
     renderBlock(g, layout);
     renderRevisions(g, layout);
     renderPanel(g, layout);
+    renderViewTitle(g, layout);
+  }
+
+  // The Document type and Scale values: the title block's fields and the
+  // view title letter them from here, so the two can never disagree.
+  function documentType() {
+    return state.background || state.vector ? 'CAMERA PLAN' : 'POSITION STUDY · NO BASE DRAWING';
+  }
+  function scaleValue(layout) {
+    const verified = state.scaleEvidence?.status === 'verified';
+    return layout.trusted ? `1:${layout.ratio} · ${verified ? 'REF. SPAN' : 'USER CONF.'}` : 'DRAFT / NOT TO SCALE';
+  }
+
+  // The view title under the drawing (see VIEW_TITLE and sheetFor): the
+  // bubble with the view's identifier, 1, on the left end of a 0.5 mm title
+  // line, the document type on the line and the scale under it. The line
+  // runs from the bubble at least to the drawing's right edge, or past the
+  // longer string, inside the free area. Both strings are fixed values the
+  // layout has made room for, so they are never cut and name no field. The
+  // panel's scale bar stays the sheet's only one.
+  function renderViewTitle(g, layout) {
+    const t = layout.title, V = VIEW_TITLE;
+    const group = g.appendChild(create('g', { 'data-sheet': 'view-title' }));
+    const cx = t.x0 + V.bubble / 2;
+    group.appendChild(create('circle', {
+      cx, cy: t.lineY, r: V.bubble / 2, fill: '#ffffff', stroke: SHEET_INK, 'stroke-width': SHEET.thin, 'data-sheet': 'view-bubble'
+    }));
+    // The identifier's ink, not its advance, is centred on the bubble: the
+    // 1 has nine units of side bearing on its right. Its capital height
+    // stands centred on the line.
+    const id = sheetText(group, '1', cx, t.lineY + V.title / 2, V.title, { anchor: 'middle' });
+    id.setAttribute('data-sheet', 'view-id');
+    const left = t.x0 + V.indent;
+    const name = sheetText(group, documentType(), left, t.lineY - V.titleLift, V.title, { width: t.maxW, min: 2.5 });
+    name.setAttribute('data-sheet', 'view-name');
+    const scale = sheetText(group, scaleValue(layout), left, t.lineY + V.scaleDrop, V.scale, { width: t.maxW, min: 2.5 });
+    scale.setAttribute('data-sheet', 'view-scale');
+    const end = Math.min(layout.area.x + layout.area.w,
+      Math.max(layout.drawing.x + layout.drawing.w, left + Math.max(textWidth(name), textWidth(scale)) + 2));
+    sheetLine(group, t.x0 + V.bubble, t.lineY, end, t.lineY, V.line, { 'data-sheet': 'view-line' });
   }
 
   // The revision table on the title block (see REVISION). Its outline is
@@ -3659,13 +3739,12 @@
       const large = height > 2.5 && measureText(value, height) <= w - 2.4 && inkClear(value, left, top + 7.6, height, 'start', avoid);
       sheetText(block, value, left, top + (large ? 7.6 : 7.3), large ? height : 2.5, { width: w - 2.4, field: text });
     };
-    const trusted = layout.trusted, verified = state.scaleEvidence?.status === 'verified';
     field(owner, 0, 55, 'Created by', el('meta-author').value.trim());
     field(125, 0, 55, 'Approved by', '');
-    field(owner, 9, 55, 'Document type', state.background || state.vector ? 'CAMERA PLAN' : 'POSITION STUDY · NO BASE DRAWING');
+    field(owner, 9, 55, 'Document type', documentType());
     // The field's caption already says Scale, so the value is the ratio alone
     // (ISO 5455: the word may be omitted where no misunderstanding is likely).
-    field(125, 9, 55, 'Scale', trusted ? `1:${layout.ratio} · ${verified ? 'REF. SPAN' : 'USER CONF.'}` : 'DRAFT / NOT TO SCALE');
+    field(125, 9, 55, 'Scale', scaleValue(layout));
     const titleCaption = caption(owner, 18, 110, 'Title, Supplementary title');
     // The title keeps 0.3 mm from the caption's descenders (the ring of an
     // Å under the p of Supplementary), and the supplementary title from the
@@ -3789,6 +3868,13 @@
     layers.sheetRect.setAttribute('height', paper.h);
     layers.sheetRect.setAttribute('fill', state.background ? '#ffffff' : '#f4f2ec');
     renderSheetFrame(layout);
+    // The view boundary: one 0.25 mm line centred on the drawing's edge,
+    // where the content is already clipped, under the positions, so a
+    // symbol on the edge covers the line rather than being crossed by it.
+    // While the crop is edited, the crop overlay owns that edge.
+    const viewframe = prepareSheetLayer(layers.viewframe, layout);
+    sheetRect(viewframe, layout.drawing, VIEW_TITLE.frame, { 'data-sheet': 'view-frame', 'stroke-linejoin': 'miter' });
+    viewframe.style.display = cropEditing() ? 'none' : '';
     // Coverage and envelopes stop at the drawing's edge. A frustum is a claim
     // about the venue, and beyond the drawing there is no venue to claim it on;
     // on the printed sheet it would also run across the furniture. With a crop
@@ -5937,7 +6023,9 @@
     // sheet at the stated scale. The editor shows the whole plan, so every
     // position can still be reached and edited.
     if (!layout.fits) {
-      const k = 1 / layout.s, a = layout.area;
+      // The view, not the whole free area, so the plan never runs under
+      // its own title.
+      const k = 1 / layout.s, a = layout.view;
       const clip = create('clipPath', { id: 'sheet-area-clip' });
       clip.appendChild(create('rect', { x: (a.x - layout.dx) * k, y: (a.y - layout.dy) * k, width: a.w * k, height: a.h * k }));
       clone.querySelector('defs').appendChild(clip);
@@ -5945,7 +6033,7 @@
       const viewport = clone.querySelector('#viewport');
       viewport.insertBefore(plan, clone.querySelector('#layer-scalebar'));
       for (const id of ['paper-rect', 'paper-grid', 'layer-background', 'layer-vector', 'layer-cones', 'layer-envelopes',
-        'layer-symbols', 'layer-badges', 'layer-dimensions']) {
+        'layer-viewframe', 'layer-symbols', 'layer-badges', 'layer-dimensions']) {
         const node = viewport.querySelector(`#${id}`);
         if (node) plan.appendChild(node);
       }
