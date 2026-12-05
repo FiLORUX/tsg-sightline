@@ -173,6 +173,7 @@ node tools/test-chain.mjs
 node tools/test-equipment.mjs
 node tools/check-spatial-embed.mjs
 node tools/test-hershey-lettering.mjs
+node tools/test-letter-spacing.mjs
 ```
 
 The rest of the tool is exercised in a browser. There is no build step to break.
