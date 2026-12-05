@@ -3202,6 +3202,34 @@
     return anchor === 'middle' ? x - (ink.x0 + ink.x1) / 2 * k : anchor === 'end' ? x - ink.x1 * k : x - ink.x0 * k;
   }
 
+  // The inked box of each glyph of text whose pen starts at `start` on
+  // baseline y, in millimetres: its centrelines widened by half the stroke.
+  function inkBoxes(text, start, y, height) {
+    const k = height / HERSHEY_CAP, half = height / 20, boxes = [];
+    let pen = start;
+    for (const ch of text) {
+      const glyph = letterGlyph(ch), points = glyph.strokes.flat();
+      if (points.length) {
+        const xs = points.map(([px]) => pen + px * k), ys = points.map(([, py]) => y + py * k);
+        const x0 = Math.min(...xs), y0 = Math.min(...ys);
+        boxes.push({ x: x0 - half, y: y0 - half, w: Math.max(...xs) - x0 + 2 * half, h: Math.max(...ys) - y0 + 2 * half });
+      }
+      pen += glyph.advance * k;
+    }
+    return boxes;
+  }
+
+  // Lettering keeps this much white from ink and rules it must not touch.
+  const LETTER_CLEAR = 0.3;
+  // Whether no glyph of text placed as sheetText places it comes within
+  // LETTER_CLEAR of any of the rectangles in `avoid` (millimetres).
+  function inkClear(text, x, y, height, anchor, avoid) {
+    if (!avoid.length) return true;
+    const d = LETTER_CLEAR;
+    return !inkBoxes(text, letterStart(text, x, height, anchor), y, height).some((g) => avoid.some((a) =>
+      g.x - d < a.x + a.w && g.x + g.w + d > a.x && g.y - d < a.y + a.h && g.y + g.h + d > a.y));
+  }
+
   // The centrelines of text set on a baseline, as one path's data.
   function letteringPath(text, x, y, height) {
     const k = height / HERSHEY_CAP, at = (v) => Number(v.toFixed(3));
@@ -3228,13 +3256,18 @@
   // heights until its advances fit, never below `min`. Text that still does
   // not fit is cut with an ellipsis and its field is named in the output
   // panel, because lettering running over a ruled line is worse than
-  // lettering cut short.
-  function sheetText(parent, text, x, y, height, { anchor = 'start', width = Infinity, min = 1.8, field = null, place = 'block' } = {}) {
+  // lettering cut short. Given rectangles to `avoid` (the ink of a caption
+  // above, a rule below), a height whose glyphs would come within
+  // LETTER_CLEAR of one is stepped down too, glyph by glyph, so a ring on
+  // a capital Å steps a title down only where it meets a descender.
+  // The node keeps its glyphs' inked boxes in `sheetInk` for the lettering
+  // that has to keep clear of it in turn.
+  function sheetText(parent, text, x, y, height, { anchor = 'start', width = Infinity, min = 1.8, field = null, place = 'block', avoid = [] } = {}) {
     const steps = LETTERING.filter((h) => h <= height && h >= min).reverse();
     let h = steps.length ? steps[0] : height, shown = text;
     for (const step of steps.length ? steps : [height]) {
       h = step;
-      if (measureText(text, h) <= width) break;
+      if (measureText(text, h) <= width && inkClear(text, x, y, h, anchor, avoid)) break;
     }
     if (measureText(shown, h) > width) {
       // Cut a whole character at a time, so a surrogate pair is never split
@@ -3252,6 +3285,7 @@
       'stroke-linecap': 'round', 'stroke-linejoin': 'round', role: 'img', 'aria-label': shown,
       'data-lettering': '', 'data-height': h, 'data-width': Number(w.toFixed(4)), 'data-x': x, 'data-y': y, 'data-anchor': anchor
     }));
+    node.sheetInk = inkBoxes(shown, start, y, h);
     return node;
   }
 
@@ -3432,12 +3466,25 @@
     rule(125, 0, 125, 18);
     rule(108, 36, 108, 45); rule(123, 36, 123, 45); rule(157, 36, 157, 45);
 
-    const caption = (x, y, w, text) => sheetText(block, text, b.x + x + 1.2, b.y + y + 2.8, 1.8, { width: w - 2.4 });
+    // A caption stands on a baseline 2.8 mm into its field, or 3 mm under
+    // the block's outline, whose 0.7 mm line otherwise left a capital about
+    // half a millimetre of white.
+    const captionBaseline = (y) => (y === 0 ? 3 : 2.8);
+    const caption = (x, y, w, text) => sheetText(block, text, b.x + x + 1.2, b.y + y + captionBaseline(y), 1.8, { width: w - 2.4 });
     // Baselines in the field: 7.3 mm for 2.5 mm values, which may descend;
-    // 7.6 mm for the 3.5 mm identification number, digits and capitals only.
+    // 7.6 mm for the 3.5 mm identification number. That number is the
+    // operator's own text, so a descender (g, p, a bracket) can reach the
+    // block's outline and an accented capital its caption: it is lettered
+    // at 3.5 mm only where its ink keeps 0.3 mm from both the caption's
+    // baseline and the outline, and otherwise at 2.5 mm on the 7.3 mm
+    // baseline, where any character keeps clear of both.
     const field = (x, y, w, text, value, height = 2.5) => {
       caption(x, y, w, text);
-      if (value) sheetText(block, value, b.x + x + 1.2, b.y + y + (height > 2.5 ? 7.6 : 7.3), height, { width: w - 2.4, field: text });
+      if (!value) return;
+      const left = b.x + x + 1.2, top = b.y + y, line = (y + 9 >= 45 ? SHEET.frame : SHEET.thin) / 2;
+      const avoid = [{ x: b.x + x, y: top - 9, w, h: 9 + captionBaseline(y) }, { x: b.x + x, y: top + 9 - line, w, h: 9 }];
+      const large = height > 2.5 && measureText(value, height) <= w - 2.4 && inkClear(value, left, top + 7.6, height, 'start', avoid);
+      sheetText(block, value, left, top + (large ? 7.6 : 7.3), large ? height : 2.5, { width: w - 2.4, field: text });
     };
     const trusted = layout.trusted, verified = state.scaleEvidence?.status === 'verified';
     field(owner, 0, 55, 'Created by', el('meta-author').value.trim());
@@ -3446,15 +3493,18 @@
     // The field's caption already says Scale, so the value is the ratio alone
     // (ISO 5455: the word may be omitted where no misunderstanding is likely).
     field(125, 9, 55, 'Scale', trusted ? `1:${layout.ratio} · ${verified ? 'REF. SPAN' : 'USER CONF.'}` : 'DRAFT / NOT TO SCALE');
-    caption(owner, 18, 110, 'Title, Supplementary title');
+    const titleCaption = caption(owner, 18, 110, 'Title, Supplementary title');
+    // The title keeps 0.3 mm from the caption's descenders (the ring of an
+    // Å under the p of Supplementary), and the supplementary title from the
+    // title's descenders; where they would meet, the lower line steps down.
     const title = sheetText(block, el('meta-production').value.trim() || 'Production', b.x + owner + 1.2, b.y + 28.2, 5,
-      { width: 107.6, field: 'Title' });
+      { width: 107.6, field: 'Title', avoid: titleCaption.sheetInk });
     // The supplementary title stays one nominal height below the title, so a
     // long title that had to step down still leads the field.
     const titleHeight = Number(title.dataset.height);
     const below = LETTERING.filter((h) => h < titleHeight - 1e-6).at(-1) || LETTERING[0];
     sheetText(block, el('meta-venue').value.trim() || 'Venue', b.x + owner + 1.2, b.y + 33.8, Math.min(3.5, below),
-      { width: 107.6, field: 'Supplementary title' });
+      { width: 107.6, field: 'Supplementary title', avoid: title.sheetInk });
     // The operator's drawing number, when one is given; Approved by stays
     // empty for a signature on the printed sheet.
     field(owner, 36, 38, 'Identification number', el('meta-drawing-number').value.trim(), 3.5);
@@ -3541,7 +3591,9 @@
     for (const field of size.fields) {
       const group = g.appendChild(create('g', { 'data-sheet': field.id }));
       if (y > ruled.y + 1e-6) sheetLine(group, p.x, y, p.x + p.w, y, SHEET.thin);
-      sheetText(group, field.caption, p.x + 1.2, y + 2.8, 1.8, { width: p.w - 2.4 });
+      // Under the panel's outline, the caption drops to 3 mm like the
+      // block's top row.
+      sheetText(group, field.caption, p.x + 1.2, y + (y > ruled.y + 1e-6 ? 2.8 : 3), 1.8, { width: p.w - 2.4 });
       let line = 0;
       for (const note of field.notes) {
         note.lines.forEach((text, i) => sheetText(group, text, p.x + 1.2 + (i ? note.indent : 0), y + 7.3 + PANEL.line * line++,

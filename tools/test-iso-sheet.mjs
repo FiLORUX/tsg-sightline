@@ -266,6 +266,42 @@ try {
   }
   assert.ok(s.gridLabels.includes('24') && s.gridLabels.includes('R'), 'A0 grid runs to 24 and R');
 
+  const pad = (r, d) => ({ x: r.x - d, y: r.y - d, w: r.w + 2 * d, h: r.h + 2 * d });
+  // The operator's own text keeps clear of the block's captions and rules:
+  // a drawing number with an accented capital, descenders and brackets, and
+  // titles whose Å stands under the caption's descenders. The block's
+  // captions under its outline keep 0.7 mm of white below the line.
+  await page.locator('#sheet-paper').selectOption('A1');
+  const blockGlyphs = () => page.evaluate(() => [...document.querySelectorAll('#layer-titleblock [data-sheet="block"] [data-lettering]')]
+    .map((n) => ({ text: n.getAttribute('aria-label'), h: +n.dataset.height, y: +n.dataset.y, ink: n.sheetInk })));
+  const clearOfEach = (a, b) => a.ink.every((g) => b.ink.every((q) =>
+    g.x - 0.3 >= q.x + q.w - 1e-9 || g.x + g.w + 0.3 <= q.x + 1e-9 || g.y - 0.3 >= q.y + q.h - 1e-9 || g.y + g.h + 0.3 <= q.y + 1e-9));
+  for (const [number, production, venue] of [['Åg-(p)', 'BLÅ ÅÄÉ HALL', 'Ågypy venue'], ['ÅÄÖ 12', 'ÅÅÅ', 'Åsa'], ['EX-0042', 'BLÅ', 'Venue gjp']]) {
+    await page.locator('#meta-drawing-number').fill(number);
+    await page.locator('#meta-production').fill(production);
+    await page.locator('#meta-venue').fill(venue);
+    const glyphs = await blockGlyphs();
+    s = await sheet(page);
+    for (const ink of s.blockInk) {
+      for (const rule of s.blockRules) assert.ok(!intersects(pad(ink, 0.3), rule), `"${ink.text}" clear of a ruled line`);
+      assert.ok(inside(pad(ink, 0.3), { x: s.block.x + 0.35, y: s.block.y + 0.35, w: s.block.w - 0.7, h: s.block.h - 0.7 }), `"${ink.text}" inside the block outline`);
+    }
+    const at = (text) => glyphs.find((g) => g.text === text);
+    const idCaption = at('Identification number'), id = at(number);
+    assert.ok(id, 'drawing number lettered: ' + number);
+    assert.ok(Math.min(...id.ink.map((g) => g.y)) >= idCaption.y + 0.3 - 1e-9, `drawing number ${number} 0.3 mm under its caption's baseline`);
+    assert.ok([2.5, 3.5].includes(id.h), 'drawing number at 3.5 or 2.5 mm');
+    const titleCaption = at('Title, Supplementary title'), title = at(production), supplementary = at(venue);
+    assert.ok(clearOfEach(title, titleCaption), `title ${production} 0.3 mm clear of its caption's descenders`);
+    assert.ok(clearOfEach(supplementary, title), `supplementary title ${venue} 0.3 mm clear of the title`);
+  }
+  assert.equal((await blockGlyphs()).find((g) => g.text === 'EX-0042').h, 3.5, 'a plain drawing number keeps 3.5 mm');
+  const createdBy = s.blockInk.find((i) => i.text === 'Created by');
+  assert.ok(createdBy.y - (s.block.y + 0.35) >= 0.7 - 1e-6, 'Created by 0.7 mm under the block outline: ' + (createdBy.y - s.block.y - 0.35).toFixed(2));
+  await page.locator('#meta-drawing-number').fill('');
+  await page.locator('#meta-production').fill('Synthetic arena');
+  await page.locator('#meta-venue').fill('Synthetic venue');
+
   // The Thåst Works logo: the owner's exact paths, light-background colour.
   const digest = createHash('sha256').update(s.logoPaths.join('')).digest('hex');
   assert.equal(digest, LOGO_DIGEST, 'logo paths rendered byte for byte');
