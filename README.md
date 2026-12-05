@@ -43,8 +43,9 @@ before anyone unloads a truck.
   holds the numbered notes and, when filled in, the client and a reference to the
   base drawing. A revision table stands on the title block, with the columns
   Rev., Description, Date and By: the revision's code, the description after
-  its " · ", the date of issue and the author, the newest row next to the block
-  and empty rows above it for revisions added by hand.
+  its " · ", the date of issue and the author, the newest row next to the block.
+  Where the panel beside it is taller, the table fills that height with empty
+  rows above the revision, for revisions added by hand.
   All sheet lettering is ISO 3098 type B drawn as single strokes of Hershey
   Simplex Roman, never text in a font, so an exported SVG letters the same in
   every program and nothing depends on the fonts a print shop has installed.
