@@ -2,17 +2,21 @@
 // for path, never a retyped, simplified or re-traced copy. The digest below is
 // SHA-256 over the ten d attributes of the source file, concatenated in
 // document order without a separator, so the check runs without the thast.se
-// checkout; when that checkout is present (THAST_WORKS_LOGO, or thast.se
-// cloned beside this repository) the strings are compared directly.
+// checkout; when that checkout is present (THAST_WORKS_LOGO, thast.se cloned
+// beside this repository, or the owner's usual ~/code/thast.se) the strings
+// are compared directly. CI has none of these and relies on the digest.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 const DIGEST = 'eb25779dc73d565e92e7268b93b14748d1397293121246a0e2dcbd4ca6294b30';
 const LENGTHS = [77, 137, 751, 1030, 78, 198, 1054, 524, 180, 1029];
 const SOURCES = [
   process.env.THAST_WORKS_LOGO,
-  new URL('../../thast.se/public/works/images/logo/thast-works-logo.svg', import.meta.url).pathname
+  new URL('../../thast.se/public/works/images/logo/thast-works-logo.svg', import.meta.url).pathname,
+  join(homedir(), 'code/thast.se/public/works/images/logo/thast-works-logo.svg')
 ].filter(Boolean);
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
