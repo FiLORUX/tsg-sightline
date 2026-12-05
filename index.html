@@ -290,6 +290,16 @@
     border: 1px solid var(--accent); border-radius: 8px; font-size: 12.5px; line-height: 1.4;
   }
 
+  /* The alignment bar wraps rather than run off a narrow plan. While the
+     previous drawing's points are picked the new drawing is faded under it;
+     while the new drawing's are picked the positions, still standing on the
+     previous drawing, are faded instead. */
+  .align-bar { flex-wrap: wrap; max-width: min(720px, calc(100% - 32px)); z-index: 3; }
+  #plan[data-align="old"] #layer-background, #plan[data-align="old"] #layer-vector { opacity: 0.25; }
+  #plan[data-align="new"] #layer-cones, #plan[data-align="new"] #layer-envelopes,
+  #plan[data-align="new"] #layer-symbols, #plan[data-align="new"] #layer-badges { opacity: 0.25; }
+  #plan[data-align="old"], #plan[data-align="new"] { cursor: crosshair; }
+
   #file-plan, #file-project, #file-logo { display: none; }
   #print-sheet { display: none; }
 
@@ -384,6 +394,7 @@
         </g>
         <image id="layer-background" preserveAspectRatio="none" clip-path="url(#underlay-clip)"></image>
         <g id="layer-vector" pointer-events="none" clip-path="url(#underlay-clip)"></g>
+        <g id="layer-align" pointer-events="none" data-editor-only=""><g id="align-previous"></g><g id="align-points"></g></g>
         <g id="layer-cones" pointer-events="none" clip-path="url(#drawing-clip)"></g>
         <g id="layer-envelopes" pointer-events="none" clip-path="url(#drawing-clip)"></g>
         <g id="layer-viewframe" pointer-events="none"></g>
@@ -487,6 +498,16 @@
       <span id="restore-text"></span>
       <button id="restore-apply">Restore</button>
       <button id="restore-discard">Discard</button>
+    </div>
+
+    <div class="restore-bar align-bar" id="align-bar" role="region" aria-label="Base drawing alignment" hidden>
+      <span id="align-text" role="status" aria-live="polite"></span>
+      <button id="align-start">Align positions to the new drawing</button>
+      <button id="align-apply" hidden>Apply</button>
+      <button id="align-undo" hidden>Undo</button>
+      <button id="align-done" hidden>Done</button>
+      <button id="align-keep">Keep as placed</button>
+      <button id="align-cancel">Cancel</button>
     </div>
   </section>
 
@@ -2108,6 +2129,7 @@
       `translate(${state.view.x} ${state.view.y}) scale(${state.view.k})`);
     updateScaleBar();
     renderCropOverlay();
+    if (alignment) renderAlignPoints();
   }
 
   let lastPlanSize=null;
@@ -4604,6 +4626,7 @@
   }
 
   function performModeClick(world) {
+    if (state.mode === 'align') { alignPick(world); return; }
     if (state.mode === 'path') {
       const camera = selected();
       if (camera) {
@@ -4939,6 +4962,9 @@
 
   window.addEventListener('keydown', (event) => {
     if (event.target.matches('input, select, textarea')) return;
+    // An alignment in progress owns the plan: no key edits or reselects a
+    // position, and Escape does not drop out of picking.
+    if (alignModal()) return;
 
     if (event.key === 'Tab' && state.cameras.length) {
       event.preventDefault();
@@ -5376,6 +5402,7 @@
     reader.onload = () => {
       const image = new Image();
       image.onload = () => {
+        const swap = beforeBaseSwap();
         state.background = { href: reader.result, width: image.naturalWidth, height: image.naturalHeight };
         state.vector = null;
         forgetCrop();
@@ -5387,6 +5414,7 @@
         render();
         fitToContent();
         showHint('Now set the scale from a known dimension', true);
+        afterBaseSwap(swap, false);
       };
       image.onerror = () => showHint('That image could not be read', true);
       image.src = reader.result;
@@ -5406,6 +5434,7 @@
 
   el('action-clear-plan').addEventListener('click', () => {
     if (cropEdit) endCropMode();
+    if (alignment) finishAlignment();
     state.background = null;
     state.vector = null;
     state.underlay = null;
@@ -5419,6 +5448,326 @@
     render();
     fitToContent();
   });
+
+  /* Moving positions onto a new base drawing -------------------------------
+     A new base drawing (the CAD file replacing a scan of the same plan, or a
+     later issue) arrives in its own drawing units, so every position, move
+     path and dimension stays where it stood on the old drawing's paper. The
+     operator registers the two drawings by picking two matching points,
+     first on the previous drawing, faded over the new one, then on the new
+     drawing, and every position follows.
+
+     The fit is a similarity: uniform scale, rotation and translation, never
+     reflection. A scan and a CAD file of the same plan differ by exactly
+     that, and two points fix it with no residual. A three-point affine fit
+     would also absorb shear and unequal scale along the axes, which a plan
+     in metres cannot have: it would bend the metric geometry the grip and
+     lens calculations depend on, and a heading has no meaning under shear.
+     Unequal scale in a badly scanned raster is a fault of the scan, to be
+     fixed at the source.
+
+     Cancel, at any stage before Done, puts the previous drawing and every
+     value back exactly as they were; Undo steps back one pick, or out of
+     the preview, or out of the applied alignment. Until Done the panel and
+     the toolbar are inert, so nothing is edited on top of an alignment
+     that may still be taken back. */
+
+  let alignment = null;
+  const ALIGN_PLAN_FIELDS = ['previs-pa', 'previs-pb', 'previs-pc'];
+  const deepCopy = (value) => JSON.parse(JSON.stringify(value));
+
+  // Everything a base drawing swap or an alignment changes, so either can be
+  // reversed exactly. The drawings themselves are kept by reference: they
+  // are replaced on a load, never edited, apart from the layer visibility.
+  function baseSnapshot() {
+    return {
+      background: state.background, vector: state.vector,
+      layersVisible: state.vector ? state.vector.layers.map((layer) => layer.visible) : null,
+      units: el('vector-units').value,
+      content: { ...state.content }, pxPerMetre: state.pxPerMetre, calibrated: state.calibrated,
+      scaleEvidence: state.scaleEvidence ? { ...state.scaleEvidence } : state.scaleEvidence, plotRatio: state.plotRatio,
+      underlay: state.underlay ? deepCopy(state.underlay) : null, loadedUnderlay,
+      cameras: deepCopy(state.cameras), dimensions: deepCopy(state.dimensions),
+      registration: { ...previs.registration }, target: previs.target.slice(),
+      planFields: ALIGN_PLAN_FIELDS.map((id) => el(id).value),
+      selectedId: state.selectedId
+    };
+  }
+
+  function restoreSnapshot(snap) {
+    state.background = snap.background;
+    state.vector = snap.vector;
+    if (snap.vector) snap.vector.layers.forEach((layer, i) => { layer.visible = snap.layersVisible[i]; });
+    if (snap.vector) { snap.vector.units = snap.units; el('vector-units').value = snap.units; }
+    state.content = { ...snap.content };
+    state.pxPerMetre = snap.pxPerMetre;
+    state.calibrated = snap.calibrated;
+    state.scaleEvidence = snap.scaleEvidence ? { ...snap.scaleEvidence } : snap.scaleEvidence;
+    state.plotRatio = snap.plotRatio;
+    state.underlay = snap.underlay ? deepCopy(snap.underlay) : null;
+    loadedUnderlay = snap.loadedUnderlay;
+    state.cameras = deepCopy(snap.cameras);
+    state.dimensions = deepCopy(snap.dimensions);
+    previs.registration = { ...snap.registration };
+    previs.target = snap.target.slice();
+    ALIGN_PLAN_FIELDS.forEach((id, i) => { el(id).value = snap.planFields[i]; });
+    state.selectedId = state.cameras.some((camera) => camera.id === snap.selectedId) ? snap.selectedId : null;
+    buildLayerList();
+  }
+
+  // Called before a new base drawing replaces the loaded one. With positions
+  // on a drawing there is something to move; without, nothing to offer.
+  function beforeBaseSwap() {
+    if (isPublicViewer() || !state.cameras.length || !(state.background || state.vector)) return null;
+    // A swap on top of an offer not yet taken up keeps the first drawing:
+    // the positions still stand on it.
+    if (alignment && alignment.stage === 'offer') return alignment;
+    return {
+      before: baseSnapshot(),
+      // The previous drawing as it is drawn now, for the faded overlay.
+      overlay: state.background
+        ? { href: state.background.href, width: state.content.width, height: state.content.height }
+        : { paths: [...layers.vector.querySelectorAll('path')].map((path) => path.getAttribute('d')) },
+      hadCrop: Boolean(state.underlay && plainObject(state.underlay.crop))
+    };
+  }
+
+  function afterBaseSwap(pending, declared) {
+    if (!pending) return;
+    alignment = { ...pending, stage: 'offer', declared: Boolean(declared), picks: { old: [], new: [] }, note: '' };
+    updateAlignment();
+  }
+
+  const alignModal = () => Boolean(alignment && alignment.stage !== 'offer');
+
+  // The similarity that carries the old drawing's points onto the new
+  // drawing's: q = a·p + t with a = re + i·im. Least squares over the pairs;
+  // with two pairs it passes through both exactly.
+  function similarityFit(pairs) {
+    const n = pairs.length;
+    if (n < 2) return null;
+    const cp = pairs.reduce((s, [p]) => ({ x: s.x + p.x / n, y: s.y + p.y / n }), { x: 0, y: 0 });
+    const cq = pairs.reduce((s, [, q]) => ({ x: s.x + q.x / n, y: s.y + q.y / n }), { x: 0, y: 0 });
+    let re = 0, im = 0, den = 0;
+    for (const [p, q] of pairs) {
+      const px = p.x - cp.x, py = p.y - cp.y, qx = q.x - cq.x, qy = q.y - cq.y;
+      re += px * qx + py * qy; im += px * qy - py * qx; den += px * px + py * py;
+    }
+    if (!(den > 0)) return null;
+    re /= den; im /= den;
+    return { re, im, tx: cq.x - (re * cp.x - im * cp.y), ty: cq.y - (re * cp.y + im * cp.x) };
+  }
+  const applyFit = (f, p) => ({ x: f.re * p.x - f.im * p.y + f.tx, y: f.im * p.x + f.re * p.y + f.ty });
+  // The fit's turn in degrees, clockwise on the sheet, which is the sense a
+  // heading turns in.
+  const fitTurn = (f) => Math.atan2(f.im, f.re) * 180 / Math.PI;
+
+  // The aligned data: the loaded state (new drawing, old positions) with
+  // every position carried across. Lengths in metres on a position (lens,
+  // grip, boom, throw) are untouched: a heading turns with the drawing and
+  // the head's pan, a heading relative to it, stays.
+  function alignedState(fit) {
+    const a = alignment, loaded = a.loaded, before = a.before, k = Math.hypot(fit.re, fit.im), turn = fitTurn(fit);
+    const map = (p) => applyFit(fit, p);
+    const out = { ...loaded };
+    out.cameras = loaded.cameras.map((camera) => ({
+      ...deepCopy(camera), ...map(camera),
+      heading: normaliseHeading(camera.heading + turn),
+      path: (camera.path || []).map(map)
+    }));
+    out.dimensions = loaded.dimensions.map((d) => ({ ...d, a: map(d.a), b: map(d.b) }));
+    // The new drawing's own units decide its scale where it states them (a
+    // DXF with declared or operator-set units); otherwise the old scale is
+    // carried across through the fit, so every distance in metres stays.
+    if (!a.declared) {
+      out.pxPerMetre = before.pxPerMetre * k;
+      out.calibrated = before.calibrated;
+      const status = Spatial.scaleStatus(before.scaleEvidence, before.pxPerMetre) === 'uncalibrated' ? 'uncalibrated' : 'estimated';
+      out.scaleEvidence = { status, method: 'Carried from the previous drawing by a two-point alignment',
+        source: `${before.scaleEvidence?.method || 'Previous drawing'}; scale ×${k.toFixed(6)}`, pxPerMetre: out.pxPerMetre };
+    }
+    // Plan metres: x right, y up from the drawing's bottom edge.
+    const metres = (X, Y) => {
+      const q = map({ x: X * before.pxPerMetre, y: before.content.height - Y * before.pxPerMetre });
+      return [q.x / out.pxPerMetre, (loaded.content.height - q.y) / out.pxPerMetre];
+    };
+    // The model's registration turns the other way, because plan metres
+    // run up the sheet. A metric model takes no scale.
+    const r = before.registration, [rx, ry] = metres(r.x, r.y);
+    let rotation = r.rotation - turn;
+    if (rotation > 180) rotation -= 360; else if (rotation <= -180) rotation += 360;
+    out.registration = { ...r, x: rx, y: ry, rotation, confirmed: false };
+    const [tx, ty] = metres(before.target[0], before.target[1]);
+    out.target = [tx, ty, before.target[2]];
+    out.planFields = before.planFields.map((value) => {
+      const parts = value.split(',');
+      if (parts.length !== 2 || parts.some((p) => !p.trim() || !Number.isFinite(Number(p)))) return value;
+      const [x, y] = metres(Number(parts[0]), Number(parts[1]));
+      return `${x.toFixed(3)}, ${y.toFixed(3)}`;
+    });
+    out.underlay = loaded.underlay;
+    return out;
+  }
+
+  function alignPick(world) {
+    const a = alignment;
+    if (!a || a.stage !== 'pick' || isPublicViewer()) return;
+    const side = a.picks.old.length > a.picks.new.length ? 'new' : 'old', list = a.picks[side];
+    // Two points closer than 2 % of the drawing's longer side fix the
+    // rotation too loosely to be worth applying.
+    const size = side === 'old' ? a.before.content : a.loaded.content;
+    if (list.length && Math.hypot(world.x - list[0].x, world.y - list[0].y) < 0.02 * Math.max(size.width, size.height)) {
+      a.note = 'Too close to point 1: pick a point further away.';
+      updateAlignment();
+      return;
+    }
+    a.note = '';
+    list.push({ x: world.x, y: world.y });
+    if (a.picks.new.length === 2) {
+      a.fit = similarityFit([[a.picks.old[0], a.picks.new[0]], [a.picks.old[1], a.picks.new[1]]]);
+      if (a.fit) {
+        a.stage = 'preview';
+        restoreSnapshot(alignedState(a.fit));
+        render();
+      }
+    }
+    updateAlignment();
+  }
+
+  function startAlignment() {
+    if (!alignment || alignment.stage !== 'offer' || isPublicViewer()) return;
+    if (cropEdit) endCropMode();
+    alignment.loaded = baseSnapshot();
+    alignment.stage = 'pick';
+    state.selectedId = null;
+    setMode('align');
+    render();
+    updateAlignment();
+  }
+
+  function undoAlignment() {
+    const a = alignment;
+    if (!a) return;
+    a.note = '';
+    if (a.stage === 'applied') a.stage = 'preview';
+    else if (a.stage === 'preview') {
+      a.stage = 'pick';
+      a.picks.new.pop();
+      a.fit = null;
+      restoreSnapshot(a.loaded);
+      render();
+    } else if (a.stage === 'pick') {
+      if (a.picks.old.length > a.picks.new.length) a.picks.old.pop(); else a.picks.new.pop();
+    }
+    updateAlignment();
+  }
+
+  function applyAlignment() {
+    const a = alignment;
+    if (!a || a.stage !== 'preview' || isPublicViewer()) return;
+    // The alignment stays modal until Done, so Undo can still take it back
+    // without losing an edit made after it.
+    a.stage = 'applied';
+    updateAlignment();
+  }
+
+  function finishAlignment() {
+    if (!alignment) return;
+    const wasModal = alignModal();
+    alignment = null;
+    if (state.mode === 'align') setMode('select');
+    updateAlignment();
+    if (wasModal) render();
+  }
+
+  function cancelAlignment() {
+    const a = alignment;
+    if (!a) return;
+    alignment = null;
+    if (cropEdit) endCropMode();
+    if (state.mode === 'align') setMode('select');
+    restoreSnapshot(a.before);
+    updateAlignment();
+    render();
+    fitToContent();
+    showHint('Previous drawing and positions restored.', true);
+  }
+
+  // The faded previous drawing and the picked points. The previous drawing
+  // stands in its own place while its points are picked, and over the new
+  // drawing through the fit in the preview.
+  function renderAlignOverlay() {
+    const group = el('align-previous');
+    clear(group);
+    const a = alignment;
+    const view = !a || a.stage === 'offer' || a.stage === 'applied' ? '' : a.stage === 'preview' ? 'preview'
+      : a.picks.old.length > a.picks.new.length ? 'new' : 'old';
+    // Never left behind as an empty attribute, which an export would copy.
+    if (view) svg.dataset.align = view; else delete svg.dataset.align;
+    const onOld = svg.dataset.align === 'old';
+    if (onOld || svg.dataset.align === 'preview') {
+      const f = onOld ? { re: 1, im: 0, tx: 0, ty: 0 } : a.fit;
+      group.setAttribute('transform', `matrix(${f.re} ${f.im} ${-f.im} ${f.re} ${f.tx} ${f.ty})`);
+      group.setAttribute('opacity', onOld ? 0.9 : 0.4);
+      const o = a.overlay;
+      if (o.href) group.appendChild(create('image', { href: o.href, x: 0, y: 0, width: o.width, height: o.height, preserveAspectRatio: 'none' }));
+      else for (const d of o.paths) group.appendChild(create('path', { d, fill: 'none', stroke: '#8a4b0f', 'stroke-width': 0.9, 'vector-effect': 'non-scaling-stroke' }));
+    }
+    renderAlignPoints();
+  }
+
+  // A cross in a ring at each point picked on the drawing being shown,
+  // numbered as the bar numbers them, at a constant size on screen.
+  function renderAlignPoints() {
+    const group = el('align-points');
+    clear(group);
+    const a = alignment, side = svg.dataset.align;
+    if (!a || (side !== 'old' && side !== 'new')) return;
+    const r = 9 / state.view.k;
+    a.picks[side].forEach((p, i) => {
+      const mark = group.appendChild(create('g', { 'data-align': 'point' }));
+      mark.appendChild(create('circle', { cx: p.x, cy: p.y, r, fill: 'none', stroke: '#c2410c', 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke' }));
+      mark.appendChild(create('path', { d: `M${p.x - r * 1.6} ${p.y}H${p.x + r * 1.6}M${p.x} ${p.y - r * 1.6}V${p.y + r * 1.6}`,
+        stroke: '#c2410c', 'stroke-width': 1.2, 'vector-effect': 'non-scaling-stroke' }));
+      const label = mark.appendChild(create('text', { x: p.x + r * 1.3, y: p.y - r * 1.3, fill: '#c2410c', 'font-size': 13 / state.view.k, 'font-weight': 700 }));
+      label.textContent = String(i + 1);
+    });
+  }
+
+  function updateAlignment() {
+    const a = alignment, bar = el('align-bar');
+    bar.hidden = !a;
+    const modal = alignModal();
+    for (const selector of ['.panel', '.toolbar']) document.querySelector(selector).inert = modal;
+    renderAlignOverlay();
+    if (!a) return;
+    const stage = a.stage, show = (id, on) => { el(id).hidden = !on; };
+    show('align-start', stage === 'offer');
+    show('align-keep', stage === 'offer');
+    show('align-apply', stage === 'preview');
+    show('align-undo', stage !== 'offer');
+    show('align-done', stage === 'applied');
+    show('align-cancel', stage !== 'applied');
+    el('align-undo').disabled = stage === 'pick' && !a.picks.old.length;
+    let text = '';
+    if (stage === 'offer') text = 'Positions still stand where they were on the previous drawing.';
+    else if (stage === 'pick') {
+      const onNew = a.picks.old.length > a.picks.new.length, n = a.picks.old.length + (onNew ? 0 : 1);
+      text = a.note || (onNew ? `Point ${n} of 2: click the same point on the new drawing.` : `Point ${n} of 2: click it on the previous drawing.`);
+    } else if (stage === 'preview') {
+      text = `Previous drawing faded over the new one. Scale ×${Math.hypot(a.fit.re, a.fit.im).toFixed(4)}, rotation ${fitTurn(a.fit).toFixed(2)}°.`;
+    } else {
+      text = 'Positions aligned to the new drawing.' + (a.hadCrop ? ' The crop was dropped: crop the new drawing again.' : '');
+    }
+    el('align-text').textContent = text;
+  }
+
+  el('align-start').addEventListener('click', startAlignment);
+  el('align-keep').addEventListener('click', finishAlignment);
+  el('align-done').addEventListener('click', finishAlignment);
+  el('align-apply').addEventListener('click', applyAlignment);
+  el('align-undo').addEventListener('click', undoAlignment);
+  el('align-cancel').addEventListener('click', cancelAlignment);
 
   /* Crop mode --------------------------------------------------------------
      The operator marks the drawing area of the supplier's plan, inside its
@@ -6088,6 +6437,7 @@
     try {
       const flat = flattenDxf(parseDxf(text));
       const units = guessDxfUnits(flat);
+      const swap = beforeBaseSwap();
       installVector(flat, units);
       state.selectedId = null;
       buildLayerList();
@@ -6096,6 +6446,7 @@
       const runs = flat.layers.reduce((sum, layer) => sum + layer.paths.length, 0);
       showHint(`${filename}: ${runs} runs of linework on ${flat.layers.length} layers, read in ${units}. ` +
         (flat.units ? 'Declared units; confirm against the source drawing.' : 'Units inferred; select and confirm the correct units.'), true, 6000);
+      afterBaseSwap(swap, Boolean(flat.units));
     } catch (error) {
       showHint(error.message || 'That DXF could not be read', true, 5000);
     }
@@ -6103,6 +6454,8 @@
 
   el('vector-units').addEventListener('change', (e) => {
     if (!state.vector) return;
+    // Units the operator sets are the drawing's own, as declared ones are.
+    if (alignment && alignment.stage === 'offer') alignment.declared = true;
     applyVectorUnits(e.target.value);
     setScaleEvidence('estimated', 'DXF units changed by operator: ' + e.target.value);
     render();
@@ -6475,6 +6828,8 @@
     // rescaled to preserve the spacing between positions.
     if(!fromLive){stopLive();state.sharedContext=null;state.privateContextLoaded=false;}
     if (cropEdit) endCropMode();
+    // Another project replaces the one being aligned; nothing is restored.
+    if (alignment) { alignment = null; if (state.mode === 'align') setMode('select'); updateAlignment(); }
     const carriesPlan = Boolean(project.background || project.vector);
     const sourceScale = Number(project.pxPerMetre || state.pxPerMetre);
     if (!Number.isFinite(sourceScale) || sourceScale <= 0 || !Array.isArray(project.cameras) || !project.content || ![project.content.width, project.content.height].every(v=>Number.isFinite(v)&&v>0)) throw new Error('Invalid project dimensions, scale or camera list');
@@ -6566,6 +6921,7 @@
   const hasFilePicker = typeof window.showSaveFilePicker === 'function' && window.isSecureContext;
 
   async function saveProject(chooseFile) {
+    if (alignModal()) { showHint('Finish the alignment first.', true); return; }
     if(state.sharedContext&&state.sharedContext.status!=='missing'){showHint('Open the current authorised project first.',true);return}
     if(state.live&&!chooseFile){await saveLive();return}
     const project = buildProject(), owner = !isPublicViewer();
@@ -6654,7 +7010,7 @@
   let autosaveArmed = false;
 
   function writeAutosave() {
-    if(!autosaveArmed||state.live||state.sharedContext||state.privateContextLoaded)return;
+    if(!autosaveArmed||state.live||state.sharedContext||state.privateContextLoaded||alignModal())return;
     const project = buildProject();
     project.savedAt = new Date().toISOString();
     try {
@@ -6805,18 +7161,13 @@
     if(c?.url){const url=new URL(c.url);url.searchParams.set('view','authorise');el('context-authorise').href=url.href;}
   }
   // Least-squares similarity (uniform scale, rotation, translation; no
-  // reflection) between two point sets, via complex numbers. Used only to
+  // reflection) between two point sets, from similarityFit. Used only to
   // describe how far a revision moved the positions; it never edits them.
   function fitSimilarity(pairs){
-    const n=pairs.length;if(n<2)return null;
-    const cp=pairs.reduce((a,[p])=>({x:a.x+p.x/n,y:a.y+p.y/n}),{x:0,y:0}),cq=pairs.reduce((a,[,q])=>({x:a.x+q.x/n,y:a.y+q.y/n}),{x:0,y:0});
-    let re=0,im=0,den=0;
-    for(const [p,q] of pairs){const px=p.x-cp.x,py=p.y-cp.y,qx=q.x-cq.x,qy=q.y-cq.y;re+=px*qx+py*qy;im+=px*qy-py*qx;den+=px*px+py*py}
-    if(!(den>0))return null;
-    const a={re:re/den,im:im/den},tx=cq.x-(a.re*cp.x-a.im*cp.y),ty=cq.y-(a.re*cp.y+a.im*cp.x);
+    const f=similarityFit(pairs);if(!f)return null;
     let worst=0;
-    for(const [p,q] of pairs)worst=Math.max(worst,Math.hypot(q.x-(a.re*p.x-a.im*p.y+tx),q.y-(a.re*p.y+a.im*p.x+ty)));
-    return {scale:Math.hypot(a.re,a.im),rotationDeg:Math.atan2(a.im,a.re)*180/Math.PI,maxResidualPx:worst};
+    for(const [p,q] of pairs){const m=applyFit(f,p);worst=Math.max(worst,Math.hypot(q.x-m.x,q.y-m.y))}
+    return {scale:Math.hypot(f.re,f.im),rotationDeg:fitTurn(f),maxResidualPx:worst};
   }
   // Authorised revision migration. A shared link freezes one revision (its
   // frame, scale and title block). The private record carries the later
@@ -7139,6 +7490,8 @@
     if(locked&&state.mode!=='select')setMode('select');
     // A page that becomes read-only leaves crop mode without writing it.
     if(locked&&cropEdit){endCropMode();updatePaper()}
+    // A page that becomes read-only takes back an alignment in progress.
+    if(locked&&alignment)cancelAlignment();
   }
   function forkLocal(){
     if(!state.live)return;

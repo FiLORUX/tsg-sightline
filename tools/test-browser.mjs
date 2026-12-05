@@ -321,6 +321,8 @@ try{
       p.on('pageerror',e=>errs.push(e.message));
       await p.route('**/context/admin/session',route=>route.fulfill({status:role==='editor'?200:403,contentType:'application/json',body:JSON.stringify({role})}));
       if(role==='editor')await p.addInitScript(()=>sessionStorage.setItem('sightline.owner-intent','1'));
+      // A remembered author name in every browser: only an editor is offered it.
+      await p.addInitScript(()=>{try{localStorage.setItem('tsg-sightline/author','A. Example')}catch{}});
       await p.route('**'+adminKey,route=>origin(route,role));
       if(role==='editor')await p.routeWebSocket('**/view/project/'+id+'/events',socket=>{sockets.add(socket);socket.onClose(()=>sockets.delete(socket))});
       await p.route('**/view/project/'+id+'/**',route=>origin(route,role));
@@ -333,6 +335,11 @@ try{
     await a.waitForFunction(()=>!document.getElementById('live-save').hidden);await b.waitForFunction(()=>!document.getElementById('live-save').hidden);
     assert.equal(assetGets,3);assert.equal(await v.locator('#meta-revision').inputValue(),'R04');
     assert(await v.locator('#live-save').isHidden());assert(await v.locator('#live-owner').isVisible());assert(await v.locator('#meta-revision').isDisabled());
+    // A read-only viewer is never offered the remembered author, cannot load
+    // a base drawing, so never reaches the alignment, and cannot type a
+    // revision that would date the issue.
+    assert.equal(await v.locator('#meta-author').evaluate(n=>n.placeholder),'');assert.equal(await a.locator('#meta-author').evaluate(n=>n.placeholder),'A. Example');
+    assert(await v.locator('#action-load-plan').isDisabled());assert(await v.locator('#align-bar').isHidden());assert(await v.locator('#meta-date').isDisabled());
     await v.locator('#action-zoom-in').tap();
     const transform=await v.locator('#viewport').getAttribute('transform');
     await a.locator('#camera-rows tr').first().click();await a.locator('#cam-number').fill('101');await a.locator('#cam-number').blur();
