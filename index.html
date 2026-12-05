@@ -1765,13 +1765,45 @@
     return notes;
   }
 
+  // A note is lettered at 2.5 mm, like its neighbours, and is never shrunk
+  // or cut: a note is printed whole or not at all. A note too long for the
+  // panel wraps at a space onto continuation lines indented by the width of
+  // its number, so the numbers stand clear in a column of their own. A
+  // single word wider than the panel breaks between characters.
+  const NOTE_HEIGHT = 2.5;
+  function wrapNote(number, text, weight, width) {
+    const prefix = `${number}. `, indent = measureText(prefix, weight, NOTE_HEIGHT);
+    const lines = [];
+    const fits = (line) => (lines.length
+      ? measureText(line, weight, NOTE_HEIGHT) <= width - indent
+      : measureText(prefix + line, weight, NOTE_HEIGHT) <= width);
+    let line = null;
+    for (const word of text.split(' ')) {
+      const candidate = line === null ? word : line + ' ' + word;
+      if (fits(candidate)) { line = candidate; continue; }
+      if (line !== null) lines.push(line);
+      line = word;
+      while (line.length > 1 && !fits(line)) {
+        let cut = line.length - 1;
+        while (cut > 1 && !fits(line.slice(0, cut))) cut -= 1;
+        lines.push(line.slice(0, cut));
+        line = line.slice(cut);
+      }
+    }
+    lines.push(line ?? '');
+    lines[0] = prefix + lines[0];
+    return { lines, indent };
+  }
+
   // The captioned fields below the key, top to bottom; a field without
-  // content is left out. Notes take baselines 4 mm apart from 7.3 mm, and
-  // the field ends 1.7 mm under the last, rounded up to half a row.
+  // content is left out. Note lines take baselines 4 mm apart from 7.3 mm,
+  // continuation lines included, and the field ends 1.7 mm under the last,
+  // rounded up to half a row.
   function panelFields() {
-    const notes = sheetNotes();
+    const notes = sheetNotes().map((note, i) => ({ ...note, ...wrapNote(i + 1, note.text, note.weight, PANEL.w - 2.4) }));
+    const lines = notes.reduce((sum, note) => sum + note.lines.length, 0);
     const fields = [{ id: 'notes', caption: 'Notes', notes,
-      h: Math.max(PANEL.field, Math.ceil((7.3 + PANEL.line * (notes.length - 1) + 1.7) / PANEL.step - 1e-9) * PANEL.step) }];
+      h: Math.max(PANEL.field, Math.ceil((7.3 + PANEL.line * (lines - 1) + 1.7) / PANEL.step - 1e-9) * PANEL.step) }];
     const client = el('meta-client').value.trim();
     if (client) fields.push({ id: 'client', caption: 'Client', value: client, h: PANEL.field });
     const reference = (state.background || state.vector) && typeof state.underlay?.reference === 'string' ? state.underlay.reference : '';
@@ -3358,8 +3390,11 @@
       if (y > ruled.y + 1e-6) sheetLine(group, p.x, y, p.x + p.w, y, SHEET.thin);
       sheetText(group, field.caption, p.x + 1.2, y + 2.8, 1.8, { width: p.w - 2.4 });
       if (field.notes) {
-        field.notes.forEach((note, i) => sheetText(group, `${i + 1}. ${note.text}`, p.x + 1.2, y + 7.3 + PANEL.line * i, 2.5,
-          { weight: note.weight, width: p.w - 2.4, field: 'Notes', place: 'panel' }));
+        let line = 0;
+        for (const note of field.notes) {
+          note.lines.forEach((text, i) => sheetText(group, text, p.x + 1.2 + (i ? note.indent : 0), y + 7.3 + PANEL.line * line++,
+            NOTE_HEIGHT, { weight: note.weight, min: NOTE_HEIGHT }));
+        }
       } else {
         sheetText(group, field.value, p.x + 1.2, y + 7.3, 2.5, { weight: 600, width: p.w - 2.4, field: field.caption, place: 'panel' });
       }
