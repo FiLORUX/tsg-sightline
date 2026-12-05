@@ -940,6 +940,8 @@
       'M1627.195,877.259c-36.844,0-66.17-8.464-87.972-25.396-21.809-16.926-34.608-40.836-38.398-71.718h50.791c2.438,17.879,10.426,31.764,23.975,41.649,13.542,9.892,31.287,14.831,53.229,14.831,18.146,0,32.03-3.314,41.649-9.955,9.612-6.635,14.425-15.91,14.425-27.834,0-10.564-2.984-19.098-8.939-25.599-5.962-6.502-15.986-11.784-30.068-15.848l-52.824-15.847c-26.817-8.127-46.525-18.825-59.121-32.101-12.597-13.27-18.895-29.929-18.895-49.979,0-16.793,4.33-31.421,13.002-43.884,8.667-12.457,20.927-22.075,36.773-28.85,15.848-6.769,34.336-10.158,55.465-10.158,32.507,0,58.442,7.923,77.813,23.771,19.364,15.847,30.405,37.319,33.116,64.403h-50.792c-2.984-16.253-9.752-28.24-20.316-35.96-10.565-7.721-24.787-11.581-42.665-11.581-15.714,0-28.177,3.117-37.383,9.346-9.213,6.235-13.815,14.768-13.815,25.6,0,8.939,2.774,16.526,8.329,22.755,5.55,6.234,15.911,11.65,31.085,16.253l53.636,16.253c26.818,7.86,46.322,18.559,58.513,32.101,12.19,13.549,18.285,30.748,18.285,51.604,0,27.631-9.549,48.9-28.646,63.795-19.098,14.901-45.853,22.349-80.251,22.349Z'
     ]
   };
+  // The logo's height alone in the legal owner's cell, in millimetres.
+  const WORKS_LOGO_HEIGHT = 22;
 
   /* Equipment model -------------------------------------------------------
      Mount and optics are independent axes. The footprint comes from the mount,
@@ -3829,6 +3831,11 @@
     // client logo it carries the Thåst Works logo, centred in the cell; with
     // one, the client's logo fills the rows below a responsible department
     // row in which the Thåst Works logo stands as the issuing office.
+    // Alone in the 70 by 45 mm cell the logo stands 22 mm high, about 47 mm
+    // wide, which leaves some 11.5 mm of white on every side: at 15 mm it
+    // read as a stamp lost in the cell. In the department row it keeps
+    // 6 mm, the height a 9 mm field holds with the 1.5 mm inset it has
+    // always had from the rules above and below it.
     if (state.logo) {
       rule(0, 9, owner, 9);
       caption(0, 0, owner - 14, 'Responsible dept.');
@@ -3838,7 +3845,7 @@
         preserveAspectRatio: 'xMidYMid meet', 'data-sheet': 'client-logo'
       }));
     } else {
-      const h = 15, w = h * WORKS_LOGO.aspect;
+      const h = WORKS_LOGO_HEIGHT, w = h * WORKS_LOGO.aspect;
       worksLogo(block, b.x + (owner - w) / 2, b.y + (45 - h) / 2, h);
     }
     sheetRect(block, b, SHEET.frame);

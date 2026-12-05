@@ -175,12 +175,37 @@ const readout = (page) => page.locator('#readout-plot').textContent();
 // the block's Document type and Scale values verbatim, its identifier is
 // centred in its bubble, and it stands in the free area, under the plan,
 // clear of the furniture.
+// The Thåst Works logo in the legal owner's cell (70 by 45 mm, at the
+// block's top left): 22 mm high, centred, and clear of the cell's rules by
+// more than the 2 mm the client logo is inset by. Beside a client logo it
+// stands 6 mm high in the 9 mm responsible department row, 1.5 mm in from
+// the rules above, below and to its right, as it always has.
+function logoChecks(s, at, client = false) {
+  const b = s.block, L = s.logoBox;
+  if (client) {
+    near(L.h, 6, 1e-6, at + ' Thåst Works logo 6 mm high beside a client logo');
+    near(L.y - b.y, 1.5, 1e-6, at + ' logo 1.5 mm under the block outline');
+    near(b.y + 9 - (L.y + L.h), 1.5, 1e-6, at + ' logo 1.5 mm over the department rule');
+    near(b.x + 70 - (L.x + L.w), 1.5, 1e-6, at + ' logo 1.5 mm left of the cell rule');
+    return;
+  }
+  near(L.h, 22, 1e-6, at + ' logo 22 mm high in the legal owner field');
+  near(L.w, 22 * 1572.499 / 738.311, 1e-6, at + ' logo keeps its proportions');
+  near(L.x + L.w / 2, b.x + 35, 1e-6, at + ' logo centred across the cell');
+  near(L.y + L.h / 2, b.y + 22.5, 1e-6, at + ' logo centred down the cell');
+  // White between the logo and each rule's inked edge: the outline is
+  // 0.7 mm, the rule between the cell and the fields 0.35 mm.
+  const white = [L.x - (b.x + 0.35), b.x + 70 - 0.175 - (L.x + L.w), L.y - (b.y + 0.35), b.y + 45 - 0.35 - (L.y + L.h)];
+  assert.ok(white.every((w) => w >= 2), at + ' logo clears the cell rules by at least 2 mm: ' + white.map((w) => w.toFixed(2)).join(', '));
+}
+
 async function checkViewTitle(page, label) {
   for (const paper of Object.keys(ISO_216)) {
     await page.locator('#sheet-paper').selectOption(paper);
     for (const scale of SCALES) {
       await page.locator('#sheet-ratio').selectOption(scale);
       const s = await sheet(page), at = `${label} ${paper} ${scale}`;
+      if (scale === SCALES[0]) logoChecks(s, at);
       const fits = !/Does not fit/.test(await readout(page));
       assert.ok(s.viewFrame, at + ' view boundary drawn');
       assert.equal(s.viewFrame.stroke, 0.25, at + ' view boundary 0.25 mm');
@@ -414,7 +439,7 @@ try {
   const digest = createHash('sha256').update(s.logoPaths.join('')).digest('hex');
   assert.equal(digest, LOGO_DIGEST, 'logo paths rendered byte for byte');
   assert.equal(s.logoFill, '#1A1A1A');
-  near(s.logoBox.h, 15, 1e-3, 'logo 15 mm high in the legal owner field');
+  logoChecks(s, 'A1');
   assert.ok(inside(s.logoBox, s.block), 'logo inside the title block');
 
   // On A4 the panel starts at the frame: at 1:5000 the scale bar's leftmost
@@ -545,8 +570,11 @@ try {
   // the responsible department row above it.
   const client = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 300; c.height = 100; const g = c.getContext('2d'); g.fillRect(0, 0, 300, 100); return c.toDataURL('image/png'); });
   await load(page, project({ background, logo: { href: client, width: 300, height: 100 } }));
+  for (const paper of Object.keys(ISO_216)) {
+    await page.locator('#sheet-paper').selectOption(paper);
+    logoChecks(await sheet(page), paper + ' client logo', true);
+  }
   s = await sheet(page);
-  near(s.logoBox.h, 6, 1e-3, 'Thåst Works logo 6 mm high beside a client logo');
   assert.equal(await page.locator('#layer-titleblock [data-sheet="client-logo"]').count(), 1);
   assert.match(await lettered(page, '#layer-titleblock'), /Responsible dept\./);
   assert.doesNotMatch(await lettered(page, '#layer-titleblock'), /Legal owner/, 'no caption over the logo cell beside a client logo');
