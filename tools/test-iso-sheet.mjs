@@ -194,6 +194,15 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   assert.equal(await page.locator('#print-page').textContent(),
     '@page { size: 841mm 594mm; margin: 0; } #print-sheet { width: 841mm; height: 594mm; overflow: hidden; }');
+  // The print copy references only its own definitions, so the coverage clip
+  // holds in the PDF and not just on screen.
+  const refs = await page.evaluate(() => {
+    const root = document.getElementById('print-sheet');
+    return [...root.querySelectorAll('[clip-path],[fill^="url("]')].map((n) => (n.getAttribute('clip-path') || n.getAttribute('fill')).match(/url\(#([^)]+)\)/)?.[1])
+      .filter(Boolean).map((id) => [id, !!root.querySelector('#' + CSS.escape(id)), document.querySelectorAll('[id="' + id + '"]').length]);
+  });
+  assert.ok(refs.some(([id]) => id === 'print-drawing-clip'), 'print copy clips coverage to its own drawing clip');
+  for (const [id, own, count] of refs) assert.ok(own && count === 1, 'print reference ' + id + ' resolves inside the print copy only');
   const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1');
   const boxes = [...pdf.matchAll(/\/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]/g)].map((m) => [Number(m[1]), Number(m[2])]);
   assert.equal(boxes.length, 1, 'one page');

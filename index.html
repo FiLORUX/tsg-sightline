@@ -5174,9 +5174,29 @@
     image.src = url;
   });
 
+  // The print copy sits in the same document as the plan it was cloned from,
+  // and a reference such as url(#drawing-clip) resolves to the first element
+  // with that id: the plan's own, inside the workspace that printing hides.
+  // Chrome then drops the clip and coverage runs off the drawing across the
+  // whole PDF. Every id in the copy, and every reference to one, is therefore
+  // given a prefix of its own.
+  function isolatePrintIds(root) {
+    const ids = new Set([...root.querySelectorAll('[id]')].map((node) => node.id));
+    for (const node of root.querySelectorAll('[id]')) node.id = 'print-' + node.id;
+    for (const node of root.querySelectorAll('*')) {
+      for (const { name, value } of [...node.attributes]) {
+        const next = value
+          .replace(/url\(#([^)]+)\)/g, (match, id) => (ids.has(id) ? `url(#print-${id})` : match))
+          .replace(/^#(.+)$/, (match, id) => ((name === 'href' || name === 'xlink:href') && ids.has(id) ? `#print-${id}` : match));
+        if (next !== value) node.setAttribute(name, next);
+      }
+    }
+  }
+
   function preparePrintSheet() {
     const sheet = el('print-sheet');
     sheet.innerHTML = buildExportSvg();
+    isolatePrintIds(sheet);
     // The page is the trimmed sheet in explicit millimetres with no margin.
     // CSS names only A5, A4 and A3, and Chrome silently prints "A1 landscape"
     // on US Letter, so a keyword would lose the larger sheets. With no margin
