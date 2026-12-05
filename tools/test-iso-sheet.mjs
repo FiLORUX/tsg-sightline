@@ -183,7 +183,6 @@ async function checkViewTitle(page, label) {
       const s = await sheet(page), at = `${label} ${paper} ${scale}`;
       const fits = !/Does not fit/.test(await readout(page));
       assert.ok(s.viewFrame, at + ' view boundary drawn');
-      for (const k of ['x', 'y', 'w', 'h']) near(s.viewFrame[k], s.viewport[k], 1e-3, `${at} view boundary on the drawing's edge (${k})`);
       assert.equal(s.viewFrame.stroke, 0.25, at + ' view boundary 0.25 mm');
       const value = (caption) => { const i = s.blockInk.findIndex((n) => n.text === caption); return s.blockInk[i + 1].text; };
       assert.equal(s.viewName.text, value('Document type'), at + ' view title is the Document type');
@@ -197,6 +196,15 @@ async function checkViewTitle(page, label) {
       const area = s.arrangement === 'band'
         ? { x: s.frame.x + 10, y: s.frame.y + 10, w: s.frame.w - 20, h: assemblyTop - 10 - (s.frame.y + 10) }
         : { x: s.frame.x + 10, y: s.frame.y + 10, w: s.block.x - 10 - (s.frame.x + 10), h: s.frame.h - 20 };
+      // The boundary is the drawing's edge; where the plan overflows, it is
+      // the view the outputs cut the plan at (the free area less 16.5 mm),
+      // closed on all four sides.
+      const view = { ...area, h: area.h - 16.5 };
+      const x0 = Math.max(s.viewport.x, view.x), y0 = Math.max(s.viewport.y, view.y);
+      const bound = { x: x0, y: y0, w: Math.min(s.viewport.x + s.viewport.w, view.x + view.w) - x0, h: Math.min(s.viewport.y + s.viewport.h, view.y + view.h) - y0 };
+      if (fits) for (const k of ['x', 'y', 'w', 'h']) near(bound[k], s.viewport[k], 1e-3, `${at} a fitting drawing lies in the view (${k})`);
+      for (const k of ['x', 'y', 'w', 'h']) near(s.viewFrame[k], bound[k], 1e-3, `${at} view boundary on the drawing's edge or the cut (${k})`);
+      assert.ok(s.viewFrame.w > 0 && s.viewFrame.h > 0, at + ' view boundary closed');
       assert.ok(inside(s.viewTitle, area), at + ' view title inside the free area');
       for (const part of ['block', 'panel', 'revisions']) assert.ok(!intersects(s.viewTitle, s[part]), `${at} view title clear of the ${part}`);
       if (fits) assert.ok(s.viewTitle.y >= s.drawing.y + s.drawing.h + 4 - 1e-3, at + ' view title 4 mm under the plan');
@@ -434,7 +442,12 @@ try {
     const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
     return [...doc.querySelectorAll('[data-sheet="area-clip"] > *')].map((n) => n.id);
   }, over);
-  for (const id of ['paper-rect', 'layer-background', 'layer-cones', 'layer-viewframe', 'layer-symbols', 'layer-badges']) assert.ok(clipped.includes(id), id + ' cut at the free area');
+  for (const id of ['paper-rect', 'layer-background', 'layer-cones', 'layer-symbols', 'layer-badges']) assert.ok(clipped.includes(id), id + ' cut at the free area');
+  // The view boundary is drawn on the cut, so it stands outside it, whole,
+  // and over the cut plan.
+  assert.ok(!clipped.includes('layer-viewframe'), 'the view boundary is not cut');
+  assert.match(over, /data-sheet="area-clip"[\s\S]*<g id="layer-viewframe"/, 'the view boundary is painted over the cut plan');
+  const overFrame = s.viewFrame;
   // The cut is the view, the free area less the view title's 16.5 mm at its
   // foot, so the plan never runs under its own title.
   const overTop = Math.min(s.panel.y, s.block.y, s.revisions.y);
@@ -442,6 +455,9 @@ try {
     ? { x: s.frame.x + 10, y: s.frame.y + 10, w: s.frame.w - 20, h: overTop - 10 - (s.frame.y + 10) - 16.5 }
     : { x: s.frame.x + 10, y: s.frame.y + 10, w: s.block.x - 10 - (s.frame.x + 10), h: s.frame.h - 20 - 16.5 };
   for (const k of ['x', 'y', 'w', 'h']) near(cut[k], view[k], 1e-3, 'the cut is the view (' + k + ')');
+  // At 1:200 the plan overflows A3 on all four sides, so the boundary is
+  // the cut itself, closed, not the drawing's edge off the paper.
+  for (const k of ['x', 'y', 'w', 'h']) near(overFrame[k], cut[k], 1e-3, 'the view boundary is the cut (' + k + ')');
   assert.ok(s.viewTitle.y + s.viewTitle.h <= overTop - 10 + 1e-3 && s.viewTitle.y >= view.y + view.h - 1e-3, 'an overflowing plan keeps its view title in the free area, under the cut');
   await page.locator('#sheet-ratio').selectOption('fit');
   assert.equal((await sheet(page)).ratio, '1000', 'A3 fit prints at 1:1000');

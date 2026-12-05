@@ -1944,6 +1944,9 @@
   //   - The title stands under the drawing, or under the plan's extent
   //     where a badge or symbol reaches below it, from the drawing's left
   //     edge, kept inside the free area with room for its lettering.
+  //   - The view boundary is the drawing's edge. Where a fixed scale makes
+  //     the plan overflow, the outputs cut it at the view, and the boundary
+  //     is drawn on that cut, so the plotted view is always closed.
   function sheetFor(paperId, setting) {
     const paper = paperId in PAPERS ? paperId : 'A3';
     const [W, H] = PAPERS[paper];
@@ -2026,15 +2029,21 @@
     // left edge, as far left as needed to leave both strings room at the
     // smallest height they may take, so a fixed string is never cut.
     const area = pick.area, view = pick.view;
+    // The view boundary: the drawing's edge, or, where a fixed scale makes
+    // the plan overflow, the edge of the view the outputs cut it at, so the
+    // plotted view is closed on all four sides as a CAD viewport is.
+    const bx = Math.max(drawing.x, view.x), by = Math.max(drawing.y, view.y);
+    const boundary = { x: bx, y: by,
+      w: Math.max(0, Math.min(drawing.x + drawing.w, view.x + view.w) - bx), h: Math.max(0, Math.min(drawing.y + drawing.h, view.y + view.h) - by) };
     let base = Math.max(drawing.y + drawing.h, dy + (extent.y + extent.h) * s);
     if (!fits) base = Math.min(base, view.y + view.h);
     const lettering = Math.max(measureText(documentType(), 2.5), measureText(scaleValue({ trusted, ratio }), 2.5));
     const room = Math.max(60, VIEW_TITLE.indent + lettering + 2);
-    const x0 = clamp(drawing.x, area.x, Math.max(area.x, area.x + area.w - room));
+    const x0 = clamp(boundary.x, area.x, Math.max(area.x, area.x + area.w - room));
     const title = { x0, base, lineY: base + VIEW_TITLE.gap + VIEW_TITLE.rise, maxW: area.x + area.w - (x0 + VIEW_TITLE.indent) - 2 };
     return {
       paper, W, H, landscape: W > H, frame, block, panel: pick.panel, revisions: pick.revisions, table, area, view, side: pick.side, size,
-      scaleBar, trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent, drawing, title
+      scaleBar, trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent, drawing, boundary, title
     };
   }
 
@@ -3696,10 +3705,10 @@
   // The view title under the drawing (see VIEW_TITLE and sheetFor): the
   // bubble with the view's identifier, 1, on the left end of a 0.5 mm title
   // line, the document type on the line and the scale under it. The line
-  // runs from the bubble at least to the drawing's right edge, or past the
-  // longer string, inside the free area. Both strings are fixed values the
-  // layout has made room for, so they are never cut and name no field. The
-  // panel's scale bar stays the sheet's only one.
+  // runs from the bubble at least to the view boundary's right edge, or
+  // past the longer string, inside the free area. Both strings are fixed
+  // values the layout has made room for, so they are never cut and name no
+  // field. The panel's scale bar stays the sheet's only one.
   function renderViewTitle(g, layout) {
     const t = layout.title, V = VIEW_TITLE;
     const group = g.appendChild(create('g', { 'data-sheet': 'view-title' }));
@@ -3718,7 +3727,7 @@
     const scale = sheetText(group, scaleValue(layout), left, t.lineY + V.scaleDrop, V.scale, { width: t.maxW, min: 2.5 });
     scale.setAttribute('data-sheet', 'view-scale');
     const end = Math.min(layout.area.x + layout.area.w,
-      Math.max(layout.drawing.x + layout.drawing.w, left + Math.max(textWidth(name), textWidth(scale)) + 2));
+      Math.max(layout.boundary.x + layout.boundary.w, left + Math.max(textWidth(name), textWidth(scale)) + 2));
     sheetLine(group, t.x0 + V.bubble, t.lineY, end, t.lineY, V.line, { 'data-sheet': 'view-line' });
   }
 
@@ -3920,11 +3929,12 @@
     layers.sheetRect.setAttribute('fill', state.background ? '#ffffff' : '#f4f2ec');
     renderSheetFrame(layout);
     // The view boundary: one 0.25 mm line centred on the drawing's edge,
-    // where the content is already clipped, under the positions, so a
-    // symbol on the edge covers the line rather than being crossed by it.
-    // While the crop is edited, the crop overlay owns that edge.
+    // where the content is already clipped (or on the cut of an overflowing
+    // plan, see sheetFor), under the positions, so a symbol on the edge
+    // covers the line rather than being crossed by it. While the crop is
+    // edited, the crop overlay owns that edge.
     const viewframe = prepareSheetLayer(layers.viewframe, layout);
-    sheetRect(viewframe, layout.drawing, VIEW_TITLE.frame, { 'data-sheet': 'view-frame', 'stroke-linejoin': 'miter' });
+    sheetRect(viewframe, layout.boundary, VIEW_TITLE.frame, { 'data-sheet': 'view-frame', 'stroke-linejoin': 'miter' });
     viewframe.style.display = cropEditing() ? 'none' : '';
     // Coverage and envelopes stop at the drawing's edge. A frustum is a claim
     // about the venue, and beyond the drawing there is no venue to claim it on;
@@ -6084,10 +6094,15 @@
       const viewport = clone.querySelector('#viewport');
       viewport.insertBefore(plan, clone.querySelector('#layer-scalebar'));
       for (const id of ['paper-rect', 'paper-grid', 'layer-background', 'layer-vector', 'layer-cones', 'layer-envelopes',
-        'layer-viewframe', 'layer-symbols', 'layer-badges', 'layer-dimensions']) {
+        'layer-symbols', 'layer-badges', 'layer-dimensions']) {
         const node = viewport.querySelector(`#${id}`);
         if (node) plan.appendChild(node);
       }
+      // The view boundary stands on the cut's edge, outside the cut, which
+      // would take its outer half, and over the cut plan, which would
+      // otherwise cover it, as a plotted CAD viewport's frame does.
+      const boundary = viewport.querySelector('#layer-viewframe');
+      if (boundary) viewport.insertBefore(boundary, plan.nextSibling);
     }
     for (const node of clone.querySelectorAll('[data-editor-only]')) node.remove();
     // A DXF base drawing is cut at the crop in the file, not only by the

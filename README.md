@@ -40,14 +40,15 @@ before anyone unloads a truck.
   A base drawing can be cropped to its drawing area, so its own frame and title
   block stay off the sheet; the project file keeps the whole drawing, and exports
   and the public view carry only the cropped part. The view is bounded by a
-  0.25 mm line on its edge, and a view title stands under it: a bubble numbered
-  1, the document type and the scale, after the NCS view title. The panel below
-  the mount key holds the numbered notes and, when filled in, the client and a
-  reference to the base drawing. A revision table stands on the title block, with the columns
-  Rev., Description, Date and By: the revision's code, the description after
-  its " · ", the date of issue and the author, the newest row next to the block.
-  Where the panel beside it is taller, the table fills that height with empty
-  rows above the revision, for revisions added by hand.
+  0.25 mm line on its edge, or on the cut where a fixed scale overflows the
+  paper, and a view title stands under it: a bubble numbered 1, the document
+  type and the scale, after the NCS view title. The panel below the mount key
+  holds the numbered notes and, when filled in, the client and a reference to
+  the base drawing. A revision table stands on the title block, with the
+  columns Rev., Description, Date and By: the revision's code, the description
+  after its " · ", the date of issue and the author, the newest row next to the
+  block. Where the panel beside it is taller, the table fills that height with
+  empty rows above the revision, for revisions added by hand.
   All sheet lettering is ISO 3098 type B drawn as single strokes of Hershey
   Simplex Roman, never text in a font, so an exported SVG letters the same in
   every program and nothing depends on the fonts a print shop has installed.
