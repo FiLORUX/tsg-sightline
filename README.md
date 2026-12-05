@@ -37,6 +37,11 @@ before anyone unloads a truck.
   graphic scale bar with subdivided extension, dimension tool with architectural
   ticks. The tool name appears only as a small line in the title block margin, in
   the way CAD software records itself on a sheet; the heading names the document.
+  A base drawing can be cropped to its drawing area, so its own frame and title
+  block stay off the sheet; the project file keeps the whole drawing, and exports
+  and the public view carry only the cropped part. The panel below the mount key
+  holds the numbered notes and, when filled in, the client and a reference to the
+  base drawing.
 - **CAD plans read directly.** A DXF straight from AutoCAD, BricsCAD or
   Vectorworks loads as vector linework with its scale taken from the file, so
   the drawing plots sharply; declared or inferred units need confirmation before dimensioned export. Layers

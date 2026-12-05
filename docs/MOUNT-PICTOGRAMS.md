@@ -21,7 +21,7 @@ An older `handheld` position or legacy `type: hand` opens as **Handheld**. Expli
 
 | Where | What Sightline shows |
 | --- | --- |
-| **Mounts**, **Rig template** and the plan legend | **Pedestal**, the category for a studio pedestal. The camera list also uses this name when the position has no coverage label. |
+| **Mounts**, **Rig template** and the sheet's mount key | **Pedestal**, the category for a studio pedestal. The camera list also uses this name when the position has no coverage label. |
 | **Support system** on a newly placed pedestal | **Vinten HP 419 I**, the default named model. Select **Unspecified / custom** if the installed model is unknown. |
 | Local project file | `mount: "ped"` identifies the category. `grip.system: "vinten-hp419"` identifies the model. |
 
