@@ -25,7 +25,7 @@ try{
   run('--glb',model,'--geometry-scope','partial');
   let out=JSON.parse(await readFile(join(dir,'out','latest.json'),'utf8'));
   assert.equal(out.assets.geometry.scope,'partial');
-  assert.deepEqual(out.project.underlay,project.underlay,'the base drawing crop and reference are published unchanged');
+  assert.deepEqual(out.project.underlay,{crop:project.underlay.crop},'the base drawing crop is published unchanged, its reference is not');
   run('--glb',model);out=JSON.parse(await readFile(join(dir,'out','latest.json'),'utf8'));assert.equal(out.assets.geometry.scope,'unknown');
   assert.deepEqual(out.assets.geometry.limitations,{status:'unknown',items:[]});
   run('--glb',model,'--geometry-scope','partial','--geometry-limitations','approximated-seating,omitted-rigging,omitted-pa,preliminary-alignment,unverified-vertical-datum');

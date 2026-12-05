@@ -21,10 +21,13 @@ const publishedRig=publicProject({...p,cameras:[suspended]}).cameras[0];
 assert.equal(publishedRig.mount,suspended.mount);
 assert.deepEqual(publishedRig.grip,suspended.grip);
 assert.deepEqual(publishedRig.path,suspended.path);
-// The base drawing's crop and reference reach the public view; nothing else
-// nested under the underlay does, and a project without one gains none.
+// The base drawing's crop reaches the public view; its reference (free
+// text) and anything else nested under the underlay do not, and a project
+// without one gains none.
 const cropped=publicProject({...p,underlay:{reference:'ORIGINATOR · DWG NO. · DATE',crop:{x:4,y:5,width:60,height:40,extra:1},attachment:'PRIVATE'}});
-assert.deepEqual(cropped.underlay,{reference:'ORIGINATOR · DWG NO. · DATE',crop:{x:4,y:5,width:60,height:40}});
+assert.deepEqual(cropped.underlay,{crop:{x:4,y:5,width:60,height:40}});
+assert(!JSON.stringify(cropped).includes('ORIGINATOR'),'the base drawing reference is not published');
+assert.equal('underlay' in publicProject({...p,underlay:{reference:'ORIGINATOR'}}),false,'a reference alone publishes no underlay');
 assert.equal('underlay' in publicProject(p),false);
 assert.equal(publicProject({...p,underlay:{crop:{x:0.5,y:0,width:60,height:40}}}).underlay,undefined,'a fractional crop is not published');
 const rec={format:'sightline-live/1',publication:'public-view/1',projectId:id,sequence:1,publishedAt:new Date(now).toISOString(),project:p,assets:{background:{name:img,width:100,height:100,bytes:3}}};

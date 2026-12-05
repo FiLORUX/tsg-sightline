@@ -24,18 +24,15 @@ export function publicEdit(input){
   applyLiveEdit({format:'sightline-live/1',sequence:1,project:{}},edit,0);
   return edit;
 }
-// The base drawing's crop and its reference line travel with the public
-// view, so it shows the same part of the drawing as the owner's sheet. Only
-// those two members are kept; anything else nested under it is dropped.
+// The base drawing's crop travels with the public view, so it shows the
+// same part of the drawing as the owner's sheet. Only the crop is kept. The
+// base drawing reference is free text naming another party's drawing and is
+// not published; nothing else nested under the underlay is either.
 function publicUnderlay(u){
   if(!u||typeof u!=='object'||Array.isArray(u))return {};
-  const out={};
-  for(const k of Object.keys(u)){
-    const c=u[k];
-    if(k==='crop'&&c&&typeof c==='object'&&['x','y','width','height'].every(n=>Number.isSafeInteger(c[n])&&c[n]>=0&&c[n]<=100000))out.crop={x:c.x,y:c.y,width:c.width,height:c.height};
-    else if(k==='reference'&&typeof c==='string')out.reference=c.slice(0,256);
-  }
-  return Object.keys(out).length?{underlay:out}:{};
+  const c=u.crop;
+  if(!c||typeof c!=='object'||!['x','y','width','height'].every(n=>Number.isSafeInteger(c[n])&&c[n]>=0&&c[n]<=100000))return {};
+  return {underlay:{crop:{x:c.x,y:c.y,width:c.width,height:c.height}}};
 }
 export function publicProject(p){
   if(!p||!/^camera-plan\/[1-6]$/.test(p.format)||!number(p.content?.width,1,100000)||!number(p.content?.height,1,100000)||!number(p.pxPerMetre,.001,100000))throw Error('Invalid drawing frame');

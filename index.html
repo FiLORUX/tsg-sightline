@@ -6547,6 +6547,9 @@
     const {background,vector,logo,...plot}=p;const copy=JSON.parse(JSON.stringify(plot));
     copy.cameras=copy.cameras.map(({chainDetails,control,adapterNote,...camera})=>{if(camera.grip)delete camera.grip.reference;return camera});
     if(copy.scaleEvidence)copy.scaleEvidence.source='Published drawing reference';
+    // Only the crop of the underlay is public; the base drawing reference is
+    // free text about another party's drawing and stays in the local file.
+    if(plainObject(copy.underlay)&&plainObject(copy.underlay.crop))copy.underlay={crop:copy.underlay.crop};else delete copy.underlay;
     return copy;
   }
   async function renderPublicRaster(){
@@ -6565,6 +6568,12 @@
       const src=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)],{type:'image/svg+xml'}));
       try{const img=new Image();img.src=src;await img.decode();g.drawImage(img,0,0,canvas.width,canvas.height)}finally{URL.revokeObjectURL(src)}
     }
+    // Beyond the crop the public raster is plain paper: the viewer shows
+    // only the crop, and the parts the crop leaves out (a supplier's frame,
+    // title block and notes) must not be downloadable from the public
+    // asset either. The raster keeps its size, so positions are unchanged.
+    const crop=appliedCrop();
+    if(crop){const kx=canvas.width/w,ky=canvas.height/h;g.beginPath();g.rect(0,0,canvas.width,canvas.height);g.rect(crop.x*kx,crop.y*ky,crop.width*kx,crop.height*ky);g.fillStyle='#f4f2ec';g.fill('evenodd')}
     const raster=canvas.toDataURL('image/png');if(raster.length>Math.ceil(4*1024*1024/3)*4+64)throw Error('Rendered drawing exceeds 4 MiB. Use a smaller base image.');return raster
   }
   function updatePublish(){el('publish-confirm').disabled=publishBusy||!publishToken||!el('publish-consent').checked||!publishSnapshot}
