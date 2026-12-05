@@ -3408,10 +3408,12 @@
       plan.entries.forEach((entry, i) => {
         const row = i % plan.rows, x = p.x + Math.floor(i / plan.rows) * half;
         const top = tops[row], h = plan.heights[row], right = x + half - 1.5;
-        // The registry's geometry byte for byte, in sheet ink. The ink is set
-        // on the nested svg itself because a standalone file has no style
-        // sheet for the strokes drawn in currentColor.
-        const pictogram = miniature(entry.id, icon.w);
+        // The registry's main drawing byte for byte, never the camera list's
+        // compact variant, so every row of the key is from one drawing
+        // family, in sheet ink. The ink is set on the nested svg itself
+        // because a standalone file has no style sheet for the strokes drawn
+        // in currentColor.
+        const pictogram = miniature(entry.id, icon.w, { main: true });
         pictogram.setAttribute('x', x + icon.inset);
         pictogram.setAttribute('y', top + (h - icon.h) / 2);
         pictogram.setAttribute('fill', SHEET_INK);
@@ -3810,10 +3812,14 @@
   // #endregion mount-pictograms-03
   const EXTRA_GRIP_SYMBOLS=Object.freeze({'motor-gimbal':'gimbal','agito-sports':'roboticDolly','cablecam':'cablecam','vertical':'lift'});
   function pictogramId(camera){return EXTRA_GRIP_SYMBOLS[camera.grip?.system]||camera.mount}
-  function miniature(mountId,size) {
+  // A pictogram at a size in CSS pixels or sheet millimetres. Up to 32 the
+  // camera list's compact variant is used where the registry has one, unless
+  // `main` asks for the main drawing: the sheet's mount key draws every rig
+  // from the same family of main drawings, whatever its printed size.
+  function miniature(mountId,size,{main=false}={}) {
     const node=create('svg',{viewBox:'0 0 64 48',xmlns:SVG_NS,fill:'currentColor','aria-hidden':'true',focusable:'false','data-mount-icon':mountId});
     const icon=Object.hasOwn(MOUNT_PICTOGRAMS,mountId)?MOUNT_PICTOGRAMS[mountId]:MOUNT_PICTOGRAMS.special;
-    node.innerHTML = size && size <= 32 && icon.compactSvg ? icon.compactSvg : icon.svg;
+    node.innerHTML = !main && size && size <= 32 && icon.compactSvg ? icon.compactSvg : icon.svg;
     if(size){node.setAttribute('width',size);node.setAttribute('height',size*.75);}
     return node;
   }

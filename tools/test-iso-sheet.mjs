@@ -473,13 +473,13 @@ try {
   const icons = await hall.evaluate((registry) => [...document.querySelectorAll('#layer-titleblock [data-sheet="key"] svg[data-mount-icon]')].map((n) => {
     const spec = registry[n.dataset.mountIcon];
     const reference = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    if (spec) reference.innerHTML = spec.compactSvg || spec.svg;
+    if (spec) reference.innerHTML = spec.svg;
     return { id: n.dataset.mountIcon, known: Boolean(spec), viewBox: n.getAttribute('viewBox'), width: n.getAttribute('width'), height: n.getAttribute('height'),
       fill: n.getAttribute('fill'), color: n.getAttribute('color'), same: Boolean(spec) && n.innerHTML === reference.innerHTML };
   }), registry);
   assert.deepEqual(icons.map((i) => i.id), ['tripodHeavy', 'jib', 'handheld', 'gimbal'], 'one pictogram per key row, in registry order');
   for (const i of icons) {
-    assert.ok(i.known && i.same, i.id + ' drawn with the registry geometry unchanged');
+    assert.ok(i.known && i.same, i.id + ' drawn with the registry\'s main drawing unchanged, never the compact variant');
     assert.deepEqual([i.viewBox, i.width, i.height, i.fill, i.color], ['0 0 64 48', '8', '6', '#000000', '#000000'], i.id + ' 8 by 6 mm in sheet ink');
   }
   assert.ok(a.key_.includes('Motorised gimbal'), 'a separate Motorised gimbal row');
