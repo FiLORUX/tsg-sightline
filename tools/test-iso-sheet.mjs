@@ -227,6 +227,9 @@ try {
       }
     }
     const [sizeInk, toolInk, markInk] = s.footInk;
+    // Where the tool line passes under a field's tick, it and the mark keep
+    // 0.5 mm below the grid reference band.
+    for (const ink of [toolInk, markInk]) assert.ok(ink.y >= H - 4.5 - 1e-6, `${paper} ${ink.part} 0.5 mm below the grid reference band: ${(H - ink.y).toFixed(2)}`);
     assert.ok(toolInk.x + toolInk.w <= sizeInk.x - 5 && markInk.x + markInk.w <= toolInk.x, paper + ' mark, tool line and size designation in order');
     // Lettering keeps at least 0.3 mm of white from every ruled line and from
     // the block's outline, and a value stands at least 1.5 mm under its caption.

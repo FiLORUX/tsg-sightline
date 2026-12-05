@@ -3298,7 +3298,10 @@
     const toolEnd = a4 ? right - 2 - textWidth(size) - 5 : cornerNumeral - 5;
     const tool = sheetText(g, 'TSG SIGHTLINE', toolEnd, foot, 1.8, { anchor: 'end' });
     tool.setAttribute('data-sheet', 'tool');
-    const k = 2.4 / 44, mark = markGlyph(SHEET_INK, true);
+    // The mark is as tall as the tool line's capitals (1.8 mm), so neither
+    // reaches into the grid reference band, where a field's tick ends 5 mm
+    // above the trimmed edge and the tool line may pass beneath it.
+    const k = 1.7 / 44, mark = markGlyph(SHEET_INK, true);
     mark.setAttribute('transform', `translate(${toolEnd - textWidth(tool) - 1.2 - 55 * k} ${foot - 54 * k}) scale(${k})`);
     mark.setAttribute('data-sheet', 'tool-mark');
     g.appendChild(mark);
