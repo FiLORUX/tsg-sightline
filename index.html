@@ -5038,22 +5038,94 @@
     download(new Blob([buildExportSvg()], { type: 'image/svg+xml' }), planFilename('svg'));
   });
 
+  // A PNG for print is rendered at 300 ppi of the trimmed sheet, the
+  // resolution print shops ask for, and says so in its pHYs chunk, so a
+  // layout or RIP application places it at A-format size without being told.
+  // A canvas too large for the browser drops to 200 ppi, and the hint says so.
+  const PNG_PPI = [300, 200];
+
+  const CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (const byte of bytes) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  // The PNG with its physical resolution: any pHYs chunk the encoder wrote is
+  // dropped and one in pixels per metre is written straight after IHDR.
+  async function withResolution(blob, ppi) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    const parts = [bytes.subarray(0, 8)];
+    for (let at = 8; at < bytes.length;) {
+      const length = view.getUint32(at), type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+      const end = at + 12 + length;
+      if (type !== 'pHYs') parts.push(bytes.subarray(at, end));
+      if (type === 'IHDR') {
+        const chunk = new Uint8Array(21), out = new DataView(chunk.buffer), perMetre = Math.round(ppi / 0.0254);
+        out.setUint32(0, 9);
+        chunk.set([0x70, 0x48, 0x59, 0x73], 4);
+        out.setUint32(8, perMetre);
+        out.setUint32(12, perMetre);
+        chunk[16] = 1;
+        out.setUint32(17, crc32(chunk.subarray(4, 17)));
+        parts.push(chunk);
+      }
+      at = end;
+    }
+    return new Blob(parts, { type: 'image/png' });
+  }
+
+  // A canvas the browser cannot allocate comes back blank rather than
+  // failing, so a corner pixel is painted and read back to prove it exists.
+  function sheetCanvas(layout, ppi) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round((layout.W / 25.4) * ppi);
+    canvas.height = Math.round((layout.H / 25.4) * ppi);
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    try {
+      if (context.getImageData(canvas.width - 1, canvas.height - 1, 1, 1).data[3] !== 255) return null;
+    } catch {
+      return null;
+    }
+    return { canvas, context };
+  }
+
+  const canvasBlob = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+
   el('action-export-png').addEventListener('click', () => {
+    const layout = sheetLayout();
     const blob = new Blob([buildExportSvg()], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const image = new Image();
-    image.onload = () => {
-      const layout = sheetLayout();
-      const factor = 200 / 25.4;
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(layout.W * factor);
-      canvas.height = Math.round(layout.H * factor);
-      const context = canvas.getContext('2d');
-      context.fillStyle = '#ffffff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(url);
-      canvas.toBlob((output) => download(output, planFilename('png')), 'image/png');
+    image.onload = async () => {
+      try {
+        for (const ppi of PNG_PPI) {
+          const target = sheetCanvas(layout, ppi);
+          if (!target) continue;
+          target.context.drawImage(image, 0, 0, target.canvas.width, target.canvas.height);
+          const output = await canvasBlob(target.canvas);
+          target.canvas.width = target.canvas.height = 0;
+          if (!output) continue;
+          download(await withResolution(output, ppi), planFilename('png'));
+          if (ppi !== PNG_PPI[0]) showHint(`PNG exported at ${ppi} ppi: the browser cannot hold ${layout.paper} at ${PNG_PPI[0]} ppi. Use SVG or Print / PDF for full resolution.`, true, 6000);
+          return;
+        }
+        showHint('PNG export failed. Use SVG export instead.', true);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
     };
     image.onerror = () => {
       URL.revokeObjectURL(url);
