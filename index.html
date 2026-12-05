@@ -1691,30 +1691,70 @@
 
     // Counterweight trolley aft of the post. It swings with the arm, so the tail
     // is drawn at its true length rather than as a token block.
-    group.appendChild(create('line', {
-      x1: 0, y1: 0, x2: 0, y2: tail,
-      stroke: colours.line, 'stroke-width': 3, 'vector-effect': 'non-scaling-stroke'
-    }));
+    // On a telescopic crane the rear of the arm is a fixed length: only the
+    // inner sections run out in front of the post. The counterweight trolley
+    // slides along that fixed rear arm to keep the arm balanced, so it never
+    // reaches past the rear end, and the tail swing is the published back length
+    // at every extension. Servicevision gives the Scorpio 45 back length as 2.8 m
+    // beside a 2.26-14 m telescopic length, and the MovieBird 45 drawing gives
+    // 2.55 m behind the post at both 5 m and 16.3 m overall length:
+    // https://www.chapman-leonard.com/wp-content/uploads/2023/05/V2-SCORPIO_45_CATALOGOstype.pdf
+    // https://moviebird.com/wp-content/uploads/2024/05/MB45specification.pdf
+    // The weights are drawn at the rear end, the worst case for clearance.
+    if (!telescopic) {
+      group.appendChild(create('line', {
+        x1: 0, y1: 0, x2: 0, y2: tail,
+        stroke: colours.line, 'stroke-width': 3, 'vector-effect': 'non-scaling-stroke'
+      }));
+    }
+
+    const boom = Grip.boom(camera);
+    const tip = -boom.reach;
+    if (telescopic) {
+      // The central arm is one fixed tube: the rear arm behind the post plus the
+      // retracted length in front of it. The telescopic sections emerge from its
+      // nose, so pulling the arm in shortens only the inner stages and the head
+      // always sits on the end of the last one.
+      const retracted = Math.min(Math.max(0, boom.min), boom.reach);
+      group.appendChild(create('rect', {
+        x: -0.20, y: -retracted, width: 0.40, height: retracted + tail,
+        fill: colours.line, 'fill-opacity': 0.5,
+        stroke: '#ffffff', 'stroke-width': 1.1, 'vector-effect': 'non-scaling-stroke'
+      }));
+      const run = boom.reach - retracted;
+      const stages = run > 0.01 ? 3 : 0;
+      for (let i = 0; i < stages; i += 1) {
+        const from = -(retracted + (run / stages) * i);
+        const to = -(retracted + (run / stages) * (i + 1));
+        const halfWidth = 0.155 - i * 0.035;
+        group.appendChild(create('rect', {
+          x: -halfWidth, y: to, width: halfWidth * 2, height: from - to,
+          fill: colours.line, 'fill-opacity': 0.42 - i * 0.08,
+          stroke: '#ffffff', 'stroke-width': 1.1, 'vector-effect': 'non-scaling-stroke'
+        }));
+      }
+      // Full extension as a phantom line, the drafting convention for the
+      // extreme position of a moving part, so a crane planned short of its
+      // maximum still shows where the head can go.
+      if (boom.max - boom.reach > 0.01) {
+        const phantom = { fill: 'none', stroke: colours.line, 'stroke-width': 1.1, 'stroke-opacity': 0.85,
+          'stroke-dasharray': '14 3 2 3 2 3', 'vector-effect': 'non-scaling-stroke', 'data-ghost': 'full-extension' };
+        group.appendChild(create('rect', { ...phantom, x: -0.08, y: -boom.max, width: 0.16, height: boom.max - boom.reach }));
+        group.appendChild(create('circle', { ...phantom, cx: 0, cy: -boom.max, r: 0.34 }));
+        group.appendChild(create('path', { ...phantom, 'stroke-dasharray': '', d: `M -0.22 ${-boom.max} L 0.22 ${-boom.max} M 0 ${-boom.max - 0.22} L 0 ${-boom.max + 0.22}` }));
+      }
+    } else {
+      group.appendChild(create('rect', {
+        x: -0.20, y: tip, width: 0.40, height: -tip,
+        fill: colours.line, 'fill-opacity': 0.5,
+        stroke: '#ffffff', 'stroke-width': 1.1, 'vector-effect': 'non-scaling-stroke'
+      }));
+    }
     for (let i = 0; i < 3; i += 1) {
       group.appendChild(create('rect', {
         x: -0.30, y: tail - 0.34 + i * 0.12, width: 0.60, height: 0.10,
         fill: colours.line, stroke: '#ffffff', 'stroke-width': 0.8,
         'vector-effect': 'non-scaling-stroke'
-      }));
-    }
-
-    // Telescopic sections drawn as nested stages so the arm reads as extending
-    // rather than as a single fixed boom.
-    const tip = -Grip.boom(camera).reach;
-    const stages = telescopic ? 3 : 1;
-    for (let i = 0; i < stages; i += 1) {
-      const from = (tip / stages) * i;
-      const to = (tip / stages) * (i + 1);
-      const halfWidth = 0.20 - i * 0.045;
-      group.appendChild(create('rect', {
-        x: -halfWidth, y: Math.min(from, to), width: halfWidth * 2, height: Math.abs(to - from),
-        fill: colours.line, 'fill-opacity': 0.5 - i * 0.08,
-        stroke: '#ffffff', 'stroke-width': 1.1, 'vector-effect': 'non-scaling-stroke'
       }));
     }
 
