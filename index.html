@@ -312,7 +312,7 @@
      the screen view, so a PDF saved at 100 % is a true-scale plot. */
   @media print {
     .workspace { display: none !important; }
-    html, body { background: #fff; height: auto; }
+    html, body { background: #fff; height: auto; margin: 0; padding: 0; }
     #print-sheet { display: block !important; }
     #print-sheet svg { display: block; }
   }
@@ -1458,85 +1458,182 @@
   // legible whether the sheet covers a studio or a stadium.
   const annotation = () => state.content.width / 2000;
 
-  /* Sheet layout ----------------------------------------------------------
-     The base drawing is the client's own sheet, with its own title block and
-     notes, and our sheet furniture (the scale bar and the camera plan card)
-     must not be printed over it. The plot is therefore laid out as a larger
-     sheet: the drawing keeps its coordinates and its scale, and the scale bar
-     and the card sit in a strip of their own beside it, the way a drawing
-     office adds a title strip: a right-hand column or a strip along the foot,
-     chosen by sheetLayout() below. Every dimension comes from the same
-     annotation unit as the type, on a 24-unit grid, so a studio and a stadium
-     produce the same sheet at different sizes.
-     The plan content itself (positions, coverage, envelopes) is still drawn
-     across the whole drawing. Coverage is clipped to the drawing's extent, not
-     to the client's border or title block, because where those lie on a
-     raster is not known to the application. */
+  /* Drawing sheet ---------------------------------------------------------
+     The printed sheet follows the drawing-office standards a print shop and a
+     CAD office read a plot by, and it is laid out in millimetres on the
+     trimmed paper first; the drawing is fitted into it afterwards.
+       ISO 216, ISO 5457  Trimmed A-series sizes only: A0 to A3 landscape, A4
+                          portrait. A 20 mm filing border on the left and
+                          10 mm elsewhere, a 0.7 mm frame, centring marks, a
+                          grid reference system, trimming marks and the size
+                          designation in the bottom border.
+       ISO 7200           A title block 180 mm wide in the bottom right corner
+                          of the frame, the same on every sheet size.
+       ISO 5455           Recommended scales only.
+       ISO 128, ISO 3098  Line widths and lettering heights from the preferred
+                          series, in millimetres on paper.
+     The base drawing (the client's raster, a DXF or bare plotting paper) keeps
+     its own coordinates. It is placed at the print scale in the free area of
+     the frame, centred, clear of the title block and of a 180 mm panel that
+     carries the scale bar, the mount key and the notes. The furniture is drawn
+     in groups whose transform turns millimetres into drawing units, so the
+     editor, both exports and the browser's PDF show one and the same sheet,
+     and a millimetre on the print is a millimetre. */
 
-  const SHEET_GRID = 24;
-  const CARD_WIDTH = 490;
+  // Trimmed sizes as printed, width by height: A4 is the one portrait sheet.
+  const PAPERS = { A4: [210, 297], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] };
+  const PAPER_ORDER = ['A4', 'A3', 'A2', 'A1', 'A0'];
+  // Grid reference fields across and down each sheet (ISO 5457 Table 2).
+  const GRID_FIELDS = { A4: [4, 6], A3: [8, 6], A2: [12, 8], A1: [16, 12], A0: [24, 16] };
+  // Capital letters for the rows, without I and O, which read as numerals.
+  const GRID_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  // ISO 5455 recommended reduction scales in the range a camera plan uses.
+  // 1:25 and 1:250 are intermediate scales the standard keeps for exceptional
+  // cases, so they are no longer offered; a project saved with one still opens.
+  const STANDARD_RATIOS = [20, 50, 100, 200, 500, 1000, 2000, 5000];
+  // ISO 3098-0 nominal lettering heights (capital height, mm) used on the sheet.
+  const LETTERING = [1.8, 2.5, 3.5, 5];
+  const SHEET_INK = '#000000';
+  const SHEET_FONT = 'ui-monospace, Menlo, Consolas, monospace';
+  const SHEET = {
+    filing: 20, border: 10, band: 5,
+    frame: 0.7, thin: 0.35, fine: 0.25, graduation: 0.5,
+    block: { w: 180, h: 45, owner: 70 },
+    // The centring marks reach 10 mm inside the frame, so the drawing keeps
+    // that clearance from it, and 5 mm from the title block and the panel.
+    clear: 10, gap: 5,
+    // Capital height over font size for the monospace stack. The sheet keeps
+    // the application's typeface; 0.7 is the middle of the stack's fonts
+    // (SF Mono, Menlo, Consolas, DejaVu Sans Mono lie between 0.64 and 0.73).
+    cap: 0.7,
+    // Advance width over font size, the fallback when text cannot be measured.
+    advance: 0.6
+  };
+  // The furniture panel: scale bar, mount key in two columns, two notes.
+  const PANEL = { w: 180, scale: 12, row: 6, notes: 8, gap: 4 };
 
-  function titleBlockHeight() {
-    const used = MOUNTS.filter((mount) => state.cameras.some((camera) => camera.mount === mount.id)).length;
-    return (159 + used * 34) * annotation();
+  // The plan's own extent beyond the drawing (badges, symbols, dimensions),
+  // in drawing units, measured after each render so the fit can include it.
+  let plotExtent = null;
+  // Title block fields whose content had to be cut to fit, for the readout.
+  let sheetOverflow = [];
+
+  function measurePlotExtent() {
+    let box = null;
+    for (const layer of [layers.symbols, layers.badges, layers.dimensions]) {
+      if (!layer.firstChild) continue;
+      let b;
+      try { b = layer.getBBox(); } catch { continue; }
+      if (!(b.width > 0 || b.height > 0)) continue;
+      box = box ? {
+        x: Math.min(box.x, b.x), y: Math.min(box.y, b.y),
+        r: Math.max(box.r, b.x + b.width), b: Math.max(box.b, b.y + b.height)
+      } : { x: b.x, y: b.y, r: b.x + b.width, b: b.y + b.height };
+    }
+    // Rounded outwards to whole drawing units, so sub-pixel text metrics can
+    // never move the sheet or change the chosen scale.
+    plotExtent = box && { x: Math.floor(box.x), y: Math.floor(box.y), w: Math.ceil(box.r) - Math.floor(box.x), h: Math.ceil(box.b) - Math.floor(box.y) };
   }
 
-  function scaleBarHeight() { return 17 * 5.1 * annotation(); }
+  function drawingExtent() {
+    const W = state.content.width, H = state.content.height, e = plotExtent;
+    if (!e) return { x: 0, y: 0, w: W, h: H };
+    const x = Math.min(0, e.x), y = Math.min(0, e.y);
+    return { x, y, w: Math.max(W, e.x + e.w) - x, h: Math.max(H, e.y + e.h) - y };
+  }
 
-  function sheetLayout() {
-    const A = annotation(), W = state.content.width, H = state.content.height;
-    const unit = SHEET_GRID * A, cardW = CARD_WIDTH * A, cardH = titleBlockHeight(), barH = scaleBarHeight();
+  function panelSize(trusted) {
+    const used = MOUNTS.filter((mount) => state.cameras.some((camera) => camera.mount === mount.id)).length;
+    const rows = Math.ceil(used / 2);
+    const scale = trusted ? PANEL.scale : 0, key = rows * PANEL.row;
+    return { w: PANEL.w, h: (scale ? scale + PANEL.gap : 0) + (key ? key + PANEL.gap : 0) + PANEL.notes, scale, key, rows };
+  }
+
+  // A saved ratio outside the ISO 5455 list (1:25 or 1:250 from earlier
+  // versions) is kept in the project untouched and printed as Fit to paper.
+  function legacyRatio(setting = state.sheet.ratio) {
+    const ratio = Number(setting);
+    return ratio > 0 && !STANDARD_RATIOS.includes(ratio) ? ratio : null;
+  }
+
+  function sheetFor(paperId, setting) {
+    const paper = paperId in PAPERS ? paperId : 'A3';
+    const [W, H] = PAPERS[paper];
+    const frame = { x: SHEET.filing, y: SHEET.border, w: W - SHEET.filing - SHEET.border, h: H - 2 * SHEET.border };
+    const right = frame.x + frame.w, bottom = frame.y + frame.h;
+    // The title block's right and bottom edges are the frame itself.
+    const block = { x: right - SHEET.block.w, y: bottom - SHEET.block.h, w: SHEET.block.w, h: SHEET.block.h };
     const trusted = Spatial.trusted(state.scaleEvidence, state.pxPerMetre);
-    const drawing = { x: 0, y: 0, w: W, h: H };
-    const arrange = (side) => {
-      let strip, card, scale;
-      if (side === 'right') {
-        // Right-hand column: the card stands on the foot of the drawing frame,
-        // the scale bar directly above it on the same column width.
-        strip = { x: W + unit, y: 0, w: cardW, h: H, side };
-        card = { x: strip.x, y: H - cardH, w: cardW, h: cardH };
-        scale = trusted ? { x: strip.x, y: card.y - unit - barH, w: cardW, h: barH } : null;
-      } else {
-        // Foot strip: the card in the right-hand corner where a title block is
-        // looked for, the scale bar at the left end of the same band.
-        const band = Math.max(cardH, barH);
-        strip = { x: 0, y: H + unit, w: W, h: band, side };
-        card = { x: Math.max(0, W - cardW), y: strip.y + band - cardH, w: cardW, h: cardH };
-        // The bar stands one grid unit clear of the strip's foot, so its caption
-        // never sits on the strip's edge.
-        scale = trusted ? { x: 0, y: strip.y + Math.max(0, band - barH - unit), w: cardW, h: barH } : null;
-      }
-      // The column holds the card with the scale bar stacked above it, so it is
-      // only usable when that stack fits within the drawing's own height. A
-      // long, shallow drawing (a hall, a track run, a stage strip) would
-      // otherwise push the card's head above the sheet, and the exports would
-      // cut it off. The top edge still follows the strip's content, so no
-      // arrangement can ever place anything off the paper.
-      const fits = side !== 'right' || cardH + (scale ? unit + barH : 0) <= H + 1e-6;
-      const left = Math.min(0, card.x), top = Math.min(0, card.y, scale ? scale.y : 0);
-      const right = Math.max(W, strip.x + strip.w, card.x + card.w), bottom = Math.max(H, strip.y + strip.h);
-      // One grid unit of paper outside a hairline border, and one inside it.
-      const sheet = { x: left - 2 * unit, y: top - 2 * unit, w: right - left + 4 * unit, h: bottom - top + 4 * unit };
-      const border = { x: left - unit, y: top - unit, w: right - left + 2 * unit, h: bottom - top + 2 * unit };
-      return { A, unit, drawing, strip, card, scale, sheet, border, fits };
+    const size = panelSize(trusted);
+    const extent = drawingExtent();
+    const inner = { x: frame.x + SHEET.clear, y: frame.y + SHEET.clear };
+    const arrangements = [];
+    // (a) A column on the right: the panel stands on the title block and the
+    // drawing takes the frame to the left of both.
+    const column = { x: block.x, y: block.y - SHEET.gap - size.h, w: size.w, h: size.h };
+    if (column.y >= inner.y && block.x - SHEET.gap > inner.x) {
+      arrangements.push({ side: 'column', panel: column,
+        area: { x: inner.x, y: inner.y, w: block.x - SHEET.gap - inner.x, h: bottom - SHEET.clear - inner.y } });
+    }
+    // (b) A band along the foot: the panel beside the title block where the
+    // sheet is wide enough, stacked on it otherwise (A4), and the drawing
+    // takes the full width of the frame above the band.
+    const beside = block.x - SHEET.gap - size.w >= inner.x;
+    const band = beside
+      ? { x: block.x - SHEET.gap - size.w, y: bottom - 2 - size.h, w: size.w, h: size.h }
+      : { x: block.x, y: block.y - SHEET.gap - size.h, w: size.w, h: size.h };
+    const top = Math.min(block.y, band.y) - SHEET.gap;
+    arrangements.push({ side: 'band', panel: band,
+      area: { x: inner.x, y: inner.y, w: right - SHEET.clear - inner.x, h: Math.max(1, top - inner.y) } });
+
+    // Drawing millimetres per drawing unit: from the ratio on a trusted scale,
+    // from the free area otherwise.
+    const fitScale = (a) => Math.min(a.area.w / extent.w, a.area.h / extent.h);
+    const atRatio = (ratio) => 1000 / (ratio * state.pxPerMetre);
+    const holds = (a, s) => fitScale(a) >= s * (1 - 1e-9);
+    const widest = arrangements.reduce((best, a) => (fitScale(a) > fitScale(best) + 1e-12 ? a : best));
+    const legacy = legacyRatio(setting);
+    const fixed = Number(setting) > 0 && !legacy ? Number(setting) : null;
+    let ratio = null, s, pick, fits = true;
+    if (!trusted) {
+      pick = widest;
+      s = fitScale(pick);
+    } else {
+      // The largest recommended scale at which the drawing fits either
+      // arrangement; with a fixed scale, the arrangement that holds it. The
+      // column is preferred on equal terms, as it keeps the foot of the
+      // drawing clear for the title block reader.
+      ratio = fixed || STANDARD_RATIOS.find((r) => holds(widest, atRatio(r))) || STANDARD_RATIOS[STANDARD_RATIOS.length - 1];
+      s = atRatio(ratio);
+      pick = arrangements.find((a) => holds(a, s)) || widest;
+      fits = holds(pick, s);
+    }
+    const dx = pick.area.x + (pick.area.w - extent.w * s) / 2 - extent.x * s;
+    const dy = pick.area.y + (pick.area.h - extent.h * s) / 2 - extent.y * s;
+    return {
+      paper, W, H, landscape: W > H, frame, block, panel: pick.panel, area: pick.area, side: pick.side, size,
+      trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent,
+      drawing: { x: dx, y: dy, w: state.content.width * s, h: state.content.height * s }
     };
-    // The strip goes where it costs the plot least. A column that cannot hold
-    // the card and the scale bar is never used. Then, on a trusted scale, the
-    // arrangement that prints at the larger scale on the selected paper wins,
-    // because the printed ratio is what the sheet is for; with a fixed ratio,
-    // the one that fits the paper at that ratio. Then the one that adds the
-    // least paper: along the short side of the drawing, so a wide arena gets a
-    // column and a tall studio a foot strip. Equal cases keep the column.
-    const candidates = [arrange('right'), arrange('foot')].filter((l) => l.fits);
-    const rank = (l) => {
-      const plot = trusted ? plotFor(l.sheet) : null;
-      return [plot ? (plot.chosen ? (plot.fits ? 0 : 1) : plot.ratio) : 0, l.sheet.w * l.sheet.h];
-    };
-    const better = (a, b) => {
-      const [ra, rb] = [rank(a), rank(b)];
-      return ra[0] !== rb[0] ? ra[0] < rb[0] : ra[1] < rb[1] - 1e-6;
-    };
-    return candidates.reduce((best, l) => (better(l, best) ? l : best));
+  }
+
+  function sheetLayout() { return sheetFor(state.sheet.paper, state.sheet.ratio); }
+
+  // The sheet in drawing units, for the editor's paper, Fit and the guards.
+  function paperInWorld(layout) {
+    return { x: -layout.dx / layout.s, y: -layout.dy / layout.s, w: layout.W / layout.s, h: layout.H / layout.s };
+  }
+
+  // The transform that draws millimetres on the sheet in drawing units.
+  function sheetTransform(layout) {
+    const k = 1 / layout.s;
+    return `matrix(${k} 0 0 ${k} ${-layout.dx * k} ${-layout.dy * k})`;
+  }
+
+  // With a fixed scale that does not fit, the smallest A-format that holds it:
+  // a drawing belongs on the smallest sheet that keeps it clear (ISO 5457 3.1).
+  function smallestPaperFor(ratio) {
+    return PAPER_ORDER.find((paper) => sheetFor(paper, ratio).fits) || null;
   }
 
   // The badge sits directly behind the axis of rotation, so it never drifts when
@@ -1547,40 +1644,12 @@
 
   /* Output scale ----------------------------------------------------------
      A camera plan is only useful on paper if a scale rule can be laid on it.
-     The sheet is therefore given physical dimensions from the drawing scale
-     and a chosen paper size, and the print route hands the browser a page of
-     exactly that size, so "Save as PDF" at 100 % is a true-scale plot. */
-
-  const PAPERS = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] };
-  const PRINT_MARGIN_MM = 10;
-  const STANDARD_RATIOS = [20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
+     The print route hands the browser a page of exactly the trimmed sheet
+     size with no margins, so "Save as PDF" at 100 % is a true-scale plot. */
 
   function outputPlot() {
-    if (!Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) return null;
-    // The printed sheet includes the title strip, so the fit is checked on the
-    // whole sheet; the drawing keeps the same metres per millimetre.
-    return plotFor(sheetLayout().sheet);
-  }
-
-  // The ratio and printed size of a sheet frame on the selected paper. It is
-  // kept separate from outputPlot() so the sheet layout can compare candidate
-  // arrangements without asking for the layout it is still choosing.
-  function plotFor(frame) {
-    const [longSide, shortSide] = PAPERS[state.sheet.paper] || PAPERS.A3;
-    const sheetW = frame.w / state.pxPerMetre;
-    const sheetH = frame.h / state.pxPerMetre;
-    const landscape = sheetW >= sheetH;
-    const printableW = (landscape ? longSide : shortSide) - 2 * PRINT_MARGIN_MM;
-    const printableH = (landscape ? shortSide : longSide) - 2 * PRINT_MARGIN_MM;
-    const fitsAt = (ratio) =>
-      (sheetW * 1000) / ratio <= printableW && (sheetH * 1000) / ratio <= printableH;
-    let ratio = Number(state.sheet.ratio);
-    const chosen = ratio > 0;
-    if (!chosen) ratio = STANDARD_RATIOS.find(fitsAt) || STANDARD_RATIOS[STANDARD_RATIOS.length - 1];
-    return {
-      ratio, chosen, paper: state.sheet.paper in PAPERS ? state.sheet.paper : 'A3', landscape,
-      widthMm: (sheetW * 1000) / ratio, heightMm: (sheetH * 1000) / ratio, fits: fitsAt(ratio)
-    };
+    const layout = sheetLayout();
+    return layout.trusted ? layout : null;
   }
 
   /* Transforms ----------------------------------------------------------- */
@@ -1609,7 +1678,7 @@
     if(rect.width<=0||rect.height<=0)return;
     const margin=Math.min(48,Math.max(12,Math.min(rect.width,rect.height)*.045));
     const usableH=Math.max(1,rect.height-52);
-    const frame=sheetLayout().sheet;
+    const frame=paperInWorld(sheetLayout());
     state.view.k=clamp(Math.min(
       Math.max(1,rect.width-margin*2)/frame.w,
       Math.max(1,usableH-margin*2)/frame.h
@@ -2157,9 +2226,11 @@
     return draw.g;
   }
 
-  function markGlyph(colour) {
+  // On the printed sheet the mark is drawn as an outline in one ink, without
+  // the translucent coverage fill, so nothing on the sheet needs flattening.
+  function markGlyph(colour, outline = false) {
     const g = create('g', {});
-    g.appendChild(create('path', { d: MARK.fill, fill: colour, 'fill-opacity': 0.22 }));
+    if (!outline) g.appendChild(create('path', { d: MARK.fill, fill: colour, 'fill-opacity': 0.22 }));
     g.appendChild(create('path', {
       d: MARK.stroke, fill: 'none', stroke: colour, 'stroke-width': 5,
       'stroke-linecap': 'round', 'stroke-linejoin': 'round'
@@ -2829,215 +2900,310 @@
     }
   }
 
+  /* Sheet furniture -------------------------------------------------------
+     Everything below is drawn in millimetres on paper, in a layer carrying
+     sheetTransform(). Line widths come from the ISO 128 series (0.7 mm frame,
+     centring marks and title block outline; 0.35 mm grid, title block fields
+     and scale bar outline; 0.25 mm divisions) and lettering heights from
+     ISO 3098 (1.8 mm captions, 2.5 mm notes and key, 3.5 mm contents and grid
+     references, 5 mm title). The furniture is single-ink black without any
+     transparency: fine line work and small type in one ink is what a print
+     shop asks for, and nothing has to be flattened. */
+
+  function prepareSheetLayer(layer, layout) {
+    clear(layer);
+    layer.setAttribute('transform', sheetTransform(layout));
+    return layer;
+  }
+
+  function sheetLine(parent, x1, y1, x2, y2, width, extra = {}) {
+    return parent.appendChild(create('line', {
+      x1, y1, x2, y2, stroke: SHEET_INK, 'stroke-width': width, 'stroke-linecap': 'butt', ...extra
+    }));
+  }
+
+  function sheetRect(parent, r, width, extra = {}) {
+    return parent.appendChild(create('rect', {
+      x: r.x, y: r.y, width: r.w, height: r.h, fill: 'none', stroke: SHEET_INK, 'stroke-width': width, ...extra
+    }));
+  }
+
+  function textWidth(node) {
+    let length = 0;
+    try { length = node.getComputedTextLength(); } catch { length = 0; }
+    // An unrendered page measures nothing; the monospace advance is then a
+    // close and deterministic estimate.
+    return length > 0 ? length : node.textContent.length * SHEET.advance * Number(node.getAttribute('font-size'));
+  }
+
+  // Lettering at an ISO 3098 height. Given a width, the text steps down the
+  // nominal heights until it fits, never below `min`. Text that still does not
+  // fit is cut with an ellipsis and its field is named in the output panel,
+  // because type running over a ruled line is worse than type cut short.
+  function sheetText(parent, text, x, y, height, { anchor = 'start', weight = 500, width = Infinity, min = 1.8, field = null } = {}) {
+    const node = parent.appendChild(create('text', {
+      x, y, fill: SHEET_INK, 'font-family': SHEET_FONT, 'font-weight': weight, 'text-anchor': anchor
+    }));
+    node.textContent = text;
+    const steps = LETTERING.filter((h) => h <= height && h >= min).reverse();
+    for (const h of steps.length ? steps : [height]) {
+      node.setAttribute('font-size', h / SHEET.cap);
+      if (textWidth(node) <= width) return node;
+    }
+    let cut = text;
+    while (cut.length > 1 && textWidth(node) > width) {
+      cut = cut.slice(0, -1);
+      node.textContent = cut.trimEnd() + '…';
+    }
+    if (field && !sheetOverflow.includes(field)) sheetOverflow.push(field);
+    return node;
+  }
+
+  // The owner's logo at a given height, from its exact paths.
+  function worksLogo(parent, x, y, height) {
+    const node = create('svg', {
+      x, y, width: height * WORKS_LOGO.aspect, height, viewBox: WORKS_LOGO.viewBox,
+      preserveAspectRatio: 'xMidYMid meet', 'data-sheet': 'works-logo'
+    });
+    const ink = create('g', { fill: WORKS_LOGO.ink });
+    for (const d of WORKS_LOGO.paths) ink.appendChild(create('path', { d }));
+    node.appendChild(ink);
+    return parent.appendChild(node);
+  }
+
+  // Frame, grid reference system, centring and trimming marks, the metric
+  // reference graduation, the size designation and the tool line.
+  function renderSheetFrame(layout) {
+    const g = prepareSheetLayer(layers.sheet, layout);
+    const { W, H, frame } = layout;
+    const right = frame.x + frame.w, bottom = frame.y + frame.h, band = SHEET.band;
+    const cx = W / 2, cy = H / 2, a4 = layout.paper === 'A4';
+
+    // Grid reference fields of 50 mm, counted out from the centring marks,
+    // with the remainder in the corner fields (ISO 5457 4.4). Numerals run
+    // along the top and bottom, letters down the sides; A4 carries them on
+    // the top and the right only.
+    const [across, down] = GRID_FIELDS[layout.paper];
+    const cuts = (centre, count) => Array.from({ length: count - 1 }, (_, i) => centre + (i - (count / 2 - 1)) * 50);
+    const xs = cuts(cx, across), ys = cuts(cy, down);
+    const edgesX = [frame.x, ...xs, right], edgesY = [frame.y, ...ys, bottom];
+    const grid = g.appendChild(create('g', { 'data-sheet': 'grid' }));
+    const lift = 3.5 / 2;
+    for (const x of xs) {
+      sheetLine(grid, x, frame.y - band, x, frame.y, SHEET.thin);
+      if (!a4) sheetLine(grid, x, bottom, x, bottom + band, SHEET.thin);
+    }
+    for (const y of ys) {
+      sheetLine(grid, right, y, right + band, y, SHEET.thin);
+      if (!a4) sheetLine(grid, frame.x - band, y, frame.x, y, SHEET.thin);
+    }
+    for (let i = 0; i < across; i += 1) {
+      const x = (edgesX[i] + edgesX[i + 1]) / 2;
+      sheetText(grid, String(i + 1), x, frame.y - band / 2 + lift, 3.5, { anchor: 'middle' });
+      if (!a4) sheetText(grid, String(i + 1), x, bottom + band / 2 + lift, 3.5, { anchor: 'middle' });
+    }
+    for (let i = 0; i < down; i += 1) {
+      const y = (edgesY[i] + edgesY[i + 1]) / 2 + lift;
+      sheetText(grid, GRID_LETTERS[i], right + band / 2, y, 3.5, { anchor: 'middle' });
+      if (!a4) sheetText(grid, GRID_LETTERS[i], frame.x - band / 2, y, 3.5, { anchor: 'middle' });
+    }
+
+    sheetRect(g, frame, SHEET.frame, { 'data-sheet': 'frame' });
+
+    // Centring marks at the ends of both axes of symmetry, from the grid
+    // reference border to 10 mm inside the frame (ISO 5457 4.3). The inner
+    // part is left out where the title block or the panel stands.
+    const furniture = [layout.block, layout.panel];
+    const clearOf = (x1, y1, x2, y2) => !furniture.some((r) =>
+      Math.max(x1, x2) > r.x && Math.min(x1, x2) < r.x + r.w && Math.max(y1, y2) > r.y && Math.min(y1, y2) < r.y + r.h);
+    for (const [x0, y0, x1, y1, x2, y2] of [
+      [cx, frame.y - band, cx, frame.y, cx, frame.y + SHEET.clear],
+      [cx, bottom + band, cx, bottom, cx, bottom - SHEET.clear],
+      [frame.x - band, cy, frame.x, cy, frame.x + SHEET.clear, cy],
+      [right + band, cy, right, cy, right - SHEET.clear, cy]
+    ]) {
+      const [ex, ey] = clearOf(x1, y1, x2, y2) ? [x2, y2] : [x1, y1];
+      sheetLine(g, x0, y0, ex, ey, SHEET.frame, { 'data-sheet': 'centring' });
+    }
+
+    // Trimming marks: an L of two 10 by 5 mm bars in each corner (ISO 5457 4.5).
+    for (const [x, y, sx, sy] of [[0, 0, 1, 1], [W, 0, -1, 1], [0, H, 1, -1], [W, H, -1, -1]]) {
+      g.appendChild(create('path', {
+        d: `M ${x} ${y} h ${10 * sx} v ${5 * sy} h ${-5 * sx} v ${5 * sy} h ${-5 * sx} Z`,
+        fill: SHEET_INK, 'data-sheet': 'trim'
+      }));
+    }
+
+    // Metric reference graduation in the filing border, 100 mm in 10 mm steps
+    // and without figures, centred on the left centring mark. A rule laid on it
+    // shows at once whether the sheet was printed at 100 %.
+    const graduation = g.appendChild(create('g', { 'data-sheet': 'graduation' }));
+    const gx = SHEET.filing - band - 5;
+    sheetLine(graduation, gx, cy - 50, gx, cy + 50, SHEET.graduation);
+    for (let i = 0; i <= 10; i += 1) sheetLine(graduation, gx - 5, cy - 50 + i * 10, gx, cy - 50 + i * 10, SHEET.graduation);
+
+    // Size designation in the bottom border at the right corner (ISO 5457
+    // 3.1), and the application's name beside it, the way a CAD sheet names
+    // the system it was plotted from.
+    const foot = H - 1.5;
+    const size = sheetText(g, layout.paper, right - 2, foot, 3.5, { anchor: 'end', weight: 600 });
+    size.setAttribute('data-sheet', 'size');
+    const toolEnd = right - 2 - textWidth(size) - 5;
+    const tool = sheetText(g, 'TSG SIGHTLINE', toolEnd, foot, 1.8, { anchor: 'end', weight: 600 });
+    tool.setAttribute('data-sheet', 'tool');
+    const k = 2.4 / 44, mark = markGlyph(SHEET_INK, true);
+    mark.setAttribute('transform', `translate(${toolEnd - textWidth(tool) - 1.2 - 55 * k} ${foot - 54 * k}) scale(${k})`);
+    g.appendChild(mark);
+  }
+
   function renderScaleBar() {
-    clear(layers.scalebar);
-    if (!Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) return;
+    const layout = sheetLayout();
+    const g = prepareSheetLayer(layers.scalebar, layout);
+    if (!layout.trusted || !layout.size.scale) return;
 
     // A drawn graphic scale survives resizing, photocopying and screenshotting in
     // a way a stated ratio does not, which is why every drawing carries one. The
     // subdivided extension left of zero is what makes it readable to a fifth of a
     // major division without any instrument other than the eye.
     const majors = 4;
-    const annotation = state.content.width / 2000;
-    const ideal = (state.content.width * 0.16) / (majors * state.pxPerMetre);
-    if (!(ideal > 0) || !Number.isFinite(ideal)) return;
-
-    // Snapping to a one, two or five multiple guarantees a round division the eye
-    // can subdivide, and because the chosen step never exceeds the ideal the bar
-    // cannot outgrow the space reserved for it at any drawing scale.
+    const mmPerMetre = 1000 / layout.ratio;
+    // Snapping to a one, two or five multiple guarantees a round division the
+    // eye can subdivide. The step is the largest such value whose four majors
+    // stay within 120 mm on paper, so the bar always fits the panel.
+    const ideal = 120 / (majors * mmPerMetre);
     const magnitude = 10 ** Math.floor(Math.log10(ideal));
     const normalised = ideal / magnitude;
     const step = (normalised >= 5 ? 5 : normalised >= 2 ? 2 : 1) * magnitude;
     const tidy = (value) => Number(value.toFixed(3)).toString();
 
-    const unit = step * state.pxPerMetre;
-    const barLength = unit * majors;
-    const height = 17 * annotation;
-    // The bar sits in its own cell of the title strip, off the drawing, on the
-    // same column width as the camera plan card below it.
-    const cell = sheetLayout().scale;
-    if (!cell) return;
-    // On clear paper the bar needs no masking panel. It starts on the card's own
-    // text margin, so the scale and the title block share one left edge.
-    const zero = cell.x + 16 * annotation + unit;
-    const baseline = cell.y + height * 2.3;
-    const group = create('g', { 'data-sheet': 'scale' });
-
+    const unit = step * mmPerMetre, barLength = unit * majors, height = 2;
+    const p = layout.panel, zero = p.x + 3 + unit, top = p.y + 4.5;
+    const group = g.appendChild(create('g', { 'data-sheet': 'scale' }));
     const segment = (x, width, filled) => group.appendChild(create('rect', {
-      x, y: baseline, width, height,
-      fill: filled ? '#14181c' : '#ffffff',
-      stroke: '#14181c', 'stroke-width': 1.1, 'vector-effect': 'non-scaling-stroke'
+      x, y: top, width, height, fill: filled ? SHEET_INK : '#ffffff', stroke: SHEET_INK, 'stroke-width': SHEET.fine
     }));
-
     for (let i = 0; i < 5; i += 1) segment(zero - unit + (unit / 5) * i, unit / 5, i % 2 === 0);
     for (let i = 0; i < majors; i += 1) segment(zero + unit * i, unit, i % 2 === 1);
+    sheetRect(group, { x: zero - unit, y: top, w: unit + barLength, h: height }, SHEET.thin);
 
-    group.appendChild(create('rect', {
-      x: zero - unit, y: baseline, width: unit + barLength, height,
-      fill: 'none', stroke: '#14181c', 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke'
-    }));
-
-    const caption = (text, x, y, size, spacing) => {
-      const node = create('text', {
-        x, y, 'text-anchor': 'middle', fill: '#14181c',
-        'font-family': 'ui-monospace, Menlo, Consolas, monospace',
-        'font-size': size, 'font-weight': 600, 'letter-spacing': spacing || 0
-      });
-      node.textContent = text;
-      group.appendChild(node);
-    };
-
-    const labelSize = height * 1.15;
-    caption(tidy(step), zero - unit, baseline - height * 0.5, labelSize);
-    for (let i = 0; i <= majors; i += 1) {
-      caption(tidy(step * i), zero + unit * i, baseline - height * 0.5, labelSize);
-    }
+    sheetText(group, tidy(step), zero - unit, p.y + 3, 2.5, { anchor: 'middle', weight: 600 });
+    for (let i = 0; i <= majors; i += 1) sheetText(group, tidy(step * i), zero + unit * i, p.y + 3, 2.5, { anchor: 'middle', weight: 600 });
     // The stated ratio is the one the sheet prints at, not the one the source
     // plot was made at, because that is the ratio a rule will be laid against.
-    const plot = outputPlot();
-    caption(plot ? `METRES   1:${plot.ratio}` : 'METRES',
-      zero + (barLength - unit) / 2, baseline + height * 2.1, labelSize * 0.9, labelSize * 0.18);
-
-    layers.scalebar.appendChild(group);
+    sheetText(group, `METRES   1:${layout.ratio}`, zero + (barLength - unit) / 2, p.y + 11, 2.5, { anchor: 'middle', weight: 600 });
   }
 
   function renderTitleBlock() {
-    clear(layers.titleblock);
+    const layout = sheetLayout();
+    sheetOverflow = [];
+    const g = prepareSheetLayer(layers.titleblock, layout);
+    renderBlock(g, layout);
+    renderPanel(g, layout);
+  }
 
-    const usedMounts = MOUNTS.filter((mount) =>
-      state.cameras.some((camera) => camera.mount === mount.id));
-    const scale = state.content.width / 2000;
-    const rowHeight = 34 * scale;
-    // Position and size come from the sheet layout: the card stands in the
-    // title strip beside the drawing rather than on top of it.
-    const { card } = sheetLayout();
-    const blockWidth = card.w, blockHeight = card.h, x = card.x, y = card.y;
+  // The ISO 7200 title block: 180 by 45 mm, the legal owner's field on the
+  // left and the identifying fields on the right, each with the standard's
+  // own caption. The layout follows the standard's informative example; the
+  // date field is 34 mm so a ten-character ISO 8601 date keeps the 3.5 mm
+  // lettering of the fields beside it.
+  function renderBlock(g, layout) {
+    const b = layout.block, owner = SHEET.block.owner;
+    const block = g.appendChild(create('g', { 'data-sheet': 'block' }));
+    block.appendChild(create('rect', { x: b.x, y: b.y, width: b.w, height: b.h, fill: '#ffffff', stroke: 'none' }));
+    const rule = (x1, y1, x2, y2) => sheetLine(block, b.x + x1, b.y + y1, b.x + x2, b.y + y2, SHEET.thin);
+    rule(owner, 0, owner, 45);
+    rule(owner, 9, 180, 9); rule(owner, 18, 180, 18); rule(owner, 36, 180, 36);
+    rule(125, 0, 125, 18);
+    rule(108, 36, 108, 45); rule(123, 36, 123, 45); rule(157, 36, 157, 45);
 
-    const group = create('g', { 'data-sheet': 'card' });
-    group.appendChild(create('rect', {
-      x, y, width: blockWidth, height: blockHeight,
-      fill: '#ffffff', 'fill-opacity': 0.95, stroke: '#161b20',
-      'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke'
-    }));
-
-    const addText = (text, tx, ty, size, weight, colour, spacing, anchor) => {
-      const node = create('text', {
-        x: tx, y: ty, fill: colour,
-        'font-family': 'ui-monospace, Menlo, Consolas, monospace',
-        'font-size': size * scale, 'font-weight': weight,
-        'letter-spacing': (spacing || 0) * scale, 'text-anchor': anchor || 'start'
-      });
-      node.textContent = text;
-      group.appendChild(node);
+    const caption = (x, y, w, text) => sheetText(block, text, b.x + x + 1.2, b.y + y + 3, 1.8, { width: w - 2.4 });
+    const field = (x, y, w, text, value, height = 3.5) => {
+      caption(x, y, w, text);
+      if (value) sheetText(block, value, b.x + x + 1.2, b.y + y + 7.6, height, { weight: 600, width: w - 2.4, field: text });
     };
+    const trusted = layout.trusted, verified = state.scaleEvidence?.status === 'verified';
+    field(owner, 0, 55, 'Created by', el('meta-author').value.trim());
+    field(125, 0, 55, 'Approved by', '');
+    field(owner, 9, 55, 'Document type', state.background || state.vector ? 'CAMERA PLAN' : 'POSITION STUDY · NO BASE DRAWING');
+    field(125, 9, 55, 'Scale', trusted ? `SCALE 1:${layout.ratio} · ${verified ? 'REF. SPAN' : 'USER CONF.'}` : 'DRAFT / NOT TO SCALE');
+    caption(owner, 18, 110, 'Title, Supplementary title');
+    sheetText(block, el('meta-production').value.trim() || 'Production', b.x + owner + 1.2, b.y + 28.2, 5,
+      { weight: 700, width: 107.6, field: 'Title' });
+    sheetText(block, el('meta-venue').value.trim() || 'Venue', b.x + owner + 1.2, b.y + 33.8, 3.5,
+      { width: 107.6, field: 'Supplementary title' });
+    field(owner, 36, 38, 'Identification number', '', 5);
+    field(108, 36, 15, 'Rev.', el('meta-revision').value.trim());
+    field(123, 36, 34, 'Date of issue', el('meta-date').value.trim());
+    field(157, 36, 23, 'Sheet', '1/1');
 
+    // The legal owner's field may hold a logotype (ISO 7200 5.1.2). Without a
+    // client logo it carries the Thåst Works logo; with one, the client's logo
+    // fills it and the Thåst Works logo stands in a responsible department row
+    // above it, as the issuing office.
     if (state.logo) {
-      // The production's own mark, top right, where a client expects to find it
-      // on a drawing sheet. It is boxed to a fixed height so a wide wordmark and
-      // a square badge occupy the same corner.
-      const ratio = state.logo.width / state.logo.height || 3;
-      const h = Math.min(40 * scale, (150 * scale) / ratio);
-      const w = h * ratio;
-      group.appendChild(create('image', {
-        href: state.logo.href, x: x + blockWidth - 16 * scale - w, y: y + 14 * scale,
-        width: w, height: h, preserveAspectRatio: 'xMaxYMin meet'
+      rule(0, 9, owner, 9);
+      caption(0, 0, owner - 14, 'Responsible dept.');
+      worksLogo(block, b.x + owner - 1.5 - 6 * WORKS_LOGO.aspect, b.y + 1.5, 6);
+      caption(0, 9, owner, 'Legal owner');
+      block.appendChild(create('image', {
+        href: state.logo.href, x: b.x + 2, y: b.y + 13.5, width: owner - 4, height: 45 - 13.5 - 2,
+        preserveAspectRatio: 'xMidYMid meet', 'data-sheet': 'client-logo'
       }));
-    }
-
-    addText(state.background||state.vector?'CAMERA PLAN':'POSITION STUDY · NO BASE DRAWING',x+16*scale,y+28*scale,12,700,state.background||state.vector?'#5c6773':'#a24610',1.2);
-    addText(el('meta-production').value.trim() || 'Production', x + 16 * scale, y + 58 * scale, 21, 700, '#161b20', 0);
-    addText(el('meta-venue').value.trim() || 'Venue', x + 16 * scale, y + 82 * scale, 14, 500, '#3c4750', 0);
-    addText([
-      el('meta-date').value.trim(),
-      el('meta-revision').value.trim() ? `REV ${el('meta-revision').value.trim()}` : '',
-      el('meta-author').value.trim()
-    ].filter(Boolean).join('   |   '), x + 16 * scale, y + 104 * scale, 12, 500, '#5c6773', 0);
-
-    if (usedMounts.length) {
-      let cursor = y + 128 * scale;
-      group.appendChild(create('line', {
-        x1: x + 16 * scale, y1: cursor - 18 * scale,
-        x2: x + blockWidth - 16 * scale, y2: cursor - 18 * scale,
-        stroke: '#c8cfd6', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke'
-      }));
-
-      for (const mount of usedMounts) {
-        const members = state.cameras.filter((camera) => camera.mount === mount.id);
-        const ink = state.monochrome
-          ? { line: '#14181c', solid: '#14181c', tint: '#14181c' }
-          : { line: mount.colour, solid: mount.colour, tint: mount.colour };
-
-        group.appendChild(schematicGlyph(members[0],{line:'#253642',solid:'#253642',tint:'#253642'},x+33*scale,cursor-10*scale,28*scale));
-        const names=new Set(members.map(camera=>cameraMountLabel(camera)));
-        addText(names.size===1?cameraMountLabel(members[0]):mount.familyLabel||mount.name,x+55*scale,cursor,13,600,'#172530',0);
-        addText([...new Set(members.map(c=>String(c.number)))].join(', '),x+blockWidth-16*scale,cursor,12,500,'#5c6773',0,'end');
-        cursor += rowHeight;
-      }
-    }
-
-    addText('CAMERA PLACEMENT AND POSE REQUIRE REVIEW',x+16*scale,y+blockHeight-38*scale,8.2,600,'#a24610',.2);
-    addText('GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL',x+16*scale,y+blockHeight-25*scale,8.2,500,'#5c6773',.45);
-    // The output ratio in the bottom margin. A graphic scale bar survives any
-    // reduction, but a stated ratio is what the reader checks the rule against.
-    const plot = outputPlot();
-    if (plot) {
-      addText(`SCALE 1:${plot.ratio} AT ${plot.paper} · ${state.scaleEvidence.status==='verified'?'REF. SPAN':'USER CONF.'}`, x + 16 * scale, y + blockHeight - 9 * scale,
-        8.5, 600, '#5c6773', 1.6);
     } else {
-      addText('DRAFT / NOT TO SCALE', x + 16 * scale, y + blockHeight - 9 * scale, 8.5, 700, '#a24610', 0.8);
+      caption(0, 0, owner, 'Legal owner');
+      const h = 15, w = h * WORKS_LOGO.aspect;
+      worksLogo(block, b.x + (owner - w) / 2, b.y + 4 + (45 - 4 - h) / 2, h);
     }
+    sheetRect(block, b, SHEET.frame);
+  }
 
-    // Tool line in the bottom margin, the way a CAD title block names the
-    // application it was drawn in: small, grey, and never competing with the
-    // drawing title.
-    addText('TSG SIGHTLINE', x + blockWidth - 16 * scale, y + blockHeight - 9 * scale,
-      8.5, 600, '#8a949c', 1.6, 'end');
-    const mark = markGlyph('#8a949c');
-    mark.setAttribute('transform',
-      `translate(${x + blockWidth - 112 * scale} ${y + blockHeight - 19 * scale}) scale(${0.17 * scale})`);
-    group.appendChild(mark);
-
-    layers.titleblock.appendChild(group);
+  // The panel beside or above the title block: the scale bar (drawn by
+  // renderScaleBar), the mount key in two columns, and the two notes.
+  function renderPanel(g, layout) {
+    const p = layout.panel, size = layout.size;
+    let y = p.y + (size.scale ? size.scale + PANEL.gap : 0);
+    const used = MOUNTS.filter((mount) => state.cameras.some((camera) => camera.mount === mount.id));
+    if (used.length) {
+      const key = g.appendChild(create('g', { 'data-sheet': 'key' }));
+      const half = p.w / 2, rows = size.rows, ink = { line: SHEET_INK, solid: SHEET_INK, tint: SHEET_INK };
+      key.appendChild(create('rect', { x: p.x, y, width: p.w, height: size.key, fill: '#ffffff', stroke: 'none' }));
+      for (let r = 1; r < rows; r += 1) sheetLine(key, p.x, y + r * PANEL.row, p.x + p.w, y + r * PANEL.row, SHEET.fine);
+      sheetLine(key, p.x + half, y, p.x + half, y + size.key, SHEET.fine);
+      sheetRect(key, { x: p.x, y, w: p.w, h: size.key }, SHEET.thin);
+      used.forEach((mount, i) => {
+        // Down the first column, then the second, the way a list is read.
+        const x = p.x + Math.floor(i / rows) * half, top = y + (i % rows) * PANEL.row;
+        const members = state.cameras.filter((camera) => camera.mount === mount.id);
+        key.appendChild(schematicGlyph(members[0], ink, x + 3.5, top + 3, 4.8));
+        const numbers = sheetText(key, [...new Set(members.map((c) => String(c.number)))].join(', '),
+          x + half - 1.5, top + 4.25, 2.5, { anchor: 'end', width: 34, field: 'Mount key' });
+        const names = new Set(members.map((camera) => cameraMountLabel(camera)));
+        sheetText(key, names.size === 1 ? cameraMountLabel(members[0]) : mount.familyLabel || mount.name,
+          x + 7, top + 4.25, 2.5, { weight: 600, width: half - 7 - 1.5 - textWidth(numbers) - 2, field: 'Mount key' });
+      });
+      y += size.key + PANEL.gap;
+    }
+    const notes = g.appendChild(create('g', { 'data-sheet': 'notes' }));
+    sheetText(notes, 'CAMERA PLACEMENT AND POSE REQUIRE REVIEW', p.x, y + 2.75, 2.5, { weight: 600, width: p.w, field: 'Notes' });
+    sheetText(notes, 'GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL', p.x, y + 7.25, 2.5, { width: p.w, field: 'Notes' });
   }
 
   /* Chrome --------------------------------------------------------------- */
 
   function updatePaper() {
     const { width, height } = state.content;
-    // The sheet around the drawing takes the drawing's own paper: white beside a
-    // scanned or exported raster, the warm plotting paper otherwise.
-    const layout = sheetLayout(), frame = layout.sheet, border = layout.border, strip = layout.strip;
-    layers.sheetRect.setAttribute('x', frame.x);
-    layers.sheetRect.setAttribute('y', frame.y);
-    layers.sheetRect.setAttribute('width', frame.w);
-    layers.sheetRect.setAttribute('height', frame.h);
+    const layout = sheetLayout(), paper = paperInWorld(layout);
+    // The trimmed sheet: white beside a scanned or exported raster, the warm
+    // plotting paper otherwise.
+    layers.sheetRect.setAttribute('x', paper.x);
+    layers.sheetRect.setAttribute('y', paper.y);
+    layers.sheetRect.setAttribute('width', paper.w);
+    layers.sheetRect.setAttribute('height', paper.h);
     layers.sheetRect.setAttribute('fill', state.background ? '#ffffff' : '#f4f2ec');
-    clear(layers.sheet);
-    const hairline = { fill: 'none', stroke: '#161b20', 'stroke-width': 0.8, 'vector-effect': 'non-scaling-stroke' };
-    if (state.background) {
-      // A client raster already carries its own sheet edge and drawing border,
-      // and a third frame of ours around it reads as three nested boxes rather
-      // than one drawing. The raster therefore stands on clear paper as it is,
-      // and only the title strip is framed: a panel exactly as long as the
-      // drawing's side, which the camera plan card shares its outer edges
-      // with, the way a title block shares the sheet border. Beside the
-      // drawing the frame closes round the scale bar and the card only, so the
-      // block stands in the bottom corner as a title block does and no empty
-      // framed panel runs up the side of the plot.
-      const top = strip.side === 'right' ? Math.max(strip.y, (layout.scale ? layout.scale.y : layout.card.y) - layout.unit) : strip.y;
-      layers.sheet.appendChild(create('rect', { ...hairline, x: strip.x, y: top, width: strip.w, height: strip.y + strip.h - top, 'data-sheet': 'strip' }));
-    } else {
-      layers.sheet.appendChild(create('rect', { ...hairline, x: border.x, y: border.y, width: border.w, height: border.h, 'data-sheet': 'border' }));
-      // The divider runs the full height (or width) of the border between the
-      // drawing and the title strip, half a grid unit from each.
-      const d = strip.side === 'right'
-        ? { x1: width + layout.unit / 2, y1: border.y, x2: width + layout.unit / 2, y2: border.y + border.h }
-        : { x1: border.x, y1: height + layout.unit / 2, x2: border.x + border.w, y2: height + layout.unit / 2 };
-      layers.sheet.appendChild(create('line', { ...hairline, ...d, 'data-sheet': 'divider' }));
-    }
-    // Coverage and envelopes stop at the drawing frame. A frustum is a claim
+    renderSheetFrame(layout);
+    // Coverage and envelopes stop at the drawing's edge. A frustum is a claim
     // about the venue, and beyond the drawing there is no venue to claim it on;
-    // on the printed sheet it would also run across the title strip.
+    // on the printed sheet it would also run across the furniture.
     const clipRect = el('drawing-clip-rect');
     clipRect.setAttribute('x', 0);
     clipRect.setAttribute('y', 0);
@@ -3111,7 +3277,7 @@
     const plot = outputPlot();
     el('readout-plot').textContent = plot
       ? `Prints at 1:${plot.ratio} on ${plot.paper} ${plot.landscape ? 'landscape' : 'portrait'}, ` +
-        `${format(plot.widthMm, 0)} by ${format(plot.heightMm, 0)} mm` +
+        `${format(plot.W, 0)} by ${format(plot.H, 0)} mm` +
         (plot.fits ? '.' : '. Too large for the paper: choose a smaller scale or a larger sheet.')
       : 'DRAFT / NOT TO SCALE. Confirm the scale to export dimensions and a stated ratio.';
   }
@@ -3394,13 +3560,16 @@
   }
 
   function render() {
-    updatePaper();
+    // The plan is drawn first and measured, so the sheet is laid out round
+    // everything it shows, badges beyond the drawing's edge included.
     renderVector();
     renderCones();
     renderEnvelopes();
     renderSymbols();
     renderBadges();
     renderDimensions();
+    measurePlotExtent();
+    updatePaper();
     renderScaleBar();
     renderTitleBlock();
     renderHandles();
@@ -3611,11 +3780,13 @@
   // the length of a building and both ends cannot be on screen at a useful zoom.
   const CLICK_TOLERANCE = 4;
 
-  // The title strip is sheet furniture, not floor: a position placed on the
-  // card or the scale bar would be printed over them.
+  // The title block, the panel and the borders are sheet furniture, not
+  // floor: a position placed on them would be printed over them, so a click
+  // there places nothing.
   function onTitleStrip(world) {
-    const strip = sheetLayout().strip;
-    return world.x >= strip.x && world.x <= strip.x + strip.w && world.y >= strip.y && world.y <= strip.y + strip.h;
+    const layout = sheetLayout(), x = world.x * layout.s + layout.dx, y = world.y * layout.s + layout.dy;
+    const within = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    return !within(layout.frame) || within(layout.block) || within(layout.panel);
   }
 
   function performModeClick(world) {
@@ -4804,15 +4975,17 @@
   function buildExportSvg() {
     const clone = svg.cloneNode(true);
     clone.setAttribute('xmlns', SVG_NS);
-    // Physical dimensions when the scale is known, so the file opens at true
-    // size in Illustrator, Inkscape or a CAD import and prints at the stated ratio.
-    const plot = outputPlot();
-    const frame = sheetLayout().sheet;
-    clone.setAttribute('width', plot ? `${plot.widthMm.toFixed(2)}mm` : frame.w);
-    clone.setAttribute('height', plot ? `${plot.heightMm.toFixed(2)}mm` : frame.h);
-    clone.setAttribute('viewBox', `${frame.x} ${frame.y} ${frame.w} ${frame.h}`);
+    // The trimmed sheet at its true size, with one user unit to the
+    // millimetre, so the file opens at A-format size in Illustrator, Inkscape
+    // or a CAD import and the drawing prints at the stated ratio. The plan
+    // keeps its drawing units inside a transform at the print scale, and the
+    // sheet furniture, which undoes that transform, lands in millimetres.
+    const layout = sheetLayout();
+    clone.setAttribute('width', `${layout.W}mm`);
+    clone.setAttribute('height', `${layout.H}mm`);
+    clone.setAttribute('viewBox', `0 0 ${layout.W} ${layout.H}`);
     clone.removeAttribute('style');
-    clone.querySelector('#viewport').removeAttribute('transform');
+    clone.querySelector('#viewport').setAttribute('transform', `matrix(${layout.s} 0 0 ${layout.s} ${layout.dx} ${layout.dy})`);
     const omitted = ['layer-handles', 'layer-calibration'];
     if (!Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) omitted.push('layer-dimensions', 'layer-scalebar');
     for (const id of omitted) {
@@ -4848,13 +5021,11 @@
     const url = URL.createObjectURL(blob);
     const image = new Image();
     image.onload = () => {
-      // Twice the drawing size keeps position numbers legible when the sheet is
-      // dropped into a run-down or plotted at A3.
-      const factor = 2;
-      const frame = sheetLayout().sheet;
+      const layout = sheetLayout();
+      const factor = 200 / 25.4;
       const canvas = document.createElement('canvas');
-      canvas.width = Math.round(frame.w * factor);
-      canvas.height = Math.round(frame.h * factor);
+      canvas.width = Math.round(layout.W * factor);
+      canvas.height = Math.round(layout.H * factor);
       const context = canvas.getContext('2d');
       context.fillStyle = '#ffffff';
       context.fillRect(0, 0, canvas.width, canvas.height);
@@ -4872,17 +5043,16 @@
   function preparePrintSheet() {
     const sheet = el('print-sheet');
     sheet.innerHTML = buildExportSvg();
-    const plot = outputPlot();
-    el('print-page').textContent = plot
-      ? `@page { size: ${plot.paper} ${plot.landscape ? 'landscape' : 'portrait'}; margin: ${PRINT_MARGIN_MM}mm; }`
-      : `@page { size: auto; margin: ${PRINT_MARGIN_MM}mm; }`;
-    if (!plot) {
-      // Without a trusted scale there is nothing to be true to, so the sheet
-      // simply fills the page width.
-      const node = sheet.querySelector('svg');
-      node.setAttribute('width', '100%');
-      node.removeAttribute('height');
-    }
+    // The page is the trimmed sheet in explicit millimetres with no margin.
+    // CSS names only A5, A4 and A3, and Chrome silently prints "A1 landscape"
+    // on US Letter, so a keyword would lose the larger sheets. With no margin
+    // the browser adds no header or footer either, and the PDF is the sheet
+    // at 1:1. The container is clipped to the page so rounding can never
+    // spill a blank second page.
+    const layout = sheetLayout();
+    el('print-page').textContent =
+      `@page { size: ${layout.W}mm ${layout.H}mm; margin: 0; } ` +
+      `#print-sheet { width: ${layout.W}mm; height: ${layout.H}mm; overflow: hidden; }`;
     sheet.hidden = false;
   }
 
