@@ -1266,6 +1266,14 @@
   // https://moviebird.com/wp-content/uploads/2024/05/MB45specification.pdf
   // https://moviebird.com/wp-content/uploads/2025/09/MB35Spec-1.pdf
   // https://www.chapman-leonard.com/wp-content/uploads/2023/05/V2-SCORPIO_45_CATALOGOstype.pdf
+  // The manufacturer's own technical specification, page 2, "Dimensions":
+  // 2.8 m behind the column and 2.26 m in front of it, fully retracted.
+  // https://www.servicevision.es/en/product/grips-en/telescopic-cranes/scorpio-45-en/scorpio-45/?attachment_id=2907&download_file=xgygfnuj8m2ro
+  // The Scorpio 45 template's min 2.60, max 13.72 (45 ft) and base 1.70 are
+  // nominal hire-market figures, not manufacturer dimensions: that sheet
+  // gives 2.26 m (2.4 m on its side view) to 14 m of reach and a chassis of
+  // 1.8 by 1.56 m. They are kept, because a saved position is matched to its
+  // template by min and max.
   const ARM_PRESETS = [
     { id: 'custom', name: 'Custom',                    min: null, max: null,  base: null, tail: null },
     { id: 'mb45',   name: 'MovieBird 45 (13.77 m)',    min: 2.43, max: 13.77, base: 1.60, tail: 2.55 },
