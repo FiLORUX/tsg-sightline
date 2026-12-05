@@ -1692,7 +1692,9 @@
   // them: by mount, except that a grip system with a pictogram of its own (a
   // motorised gimbal, a robotic dolly, a cable camera, a vertical lift) is a
   // group of its own under the registry's label. Groups follow the
-  // registry's order, which lists the mounts in the palette's order.
+  // registry's order, which lists the mounts in the palette's order. RF is
+  // a signal link, not a mount: a position on RF stays in its mount's row
+  // and is listed again in one RF row, last, as the registry orders it.
   function keyGroup(camera) {
     const id = pictogramId(camera);
     return Object.hasOwn(MOUNT_PICTOGRAMS, id) ? id : mountById(camera.mount).id;
@@ -1706,11 +1708,12 @@
   // key that drops a number misstates the plan.
   function keyLayout() {
     const order = Object.keys(MOUNT_PICTOGRAMS);
-    const used = [...new Set(state.cameras.map(keyGroup))].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    const rf = state.cameras.filter((camera) => camera.rf === true);
+    const used = [...new Set(state.cameras.map(keyGroup)), ...(rf.length ? ['rf'] : [])].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     const { inset, w, gap } = PANEL.icon;
     const half = PANEL.w / 2, room = half - (inset + w + gap) - 1.5;
     const entries = used.map((id) => {
-      const members = state.cameras.filter((camera) => keyGroup(camera) === id);
+      const members = id === 'rf' ? rf : state.cameras.filter((camera) => keyGroup(camera) === id);
       const mount = MOUNTS.find((item) => item.id === id);
       const names = new Set(members.map((camera) => cameraMountLabel(camera)));
       const label = !mount ? MOUNT_PICTOGRAMS[id].label
