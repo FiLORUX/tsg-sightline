@@ -70,37 +70,49 @@ const download = async (page, id) => {
   const [d] = await Promise.all([page.waitForEvent('download'), page.locator('#' + id).click()]);
   return readFile(await d.path(), 'utf8');
 };
-// Sheet cells in drawing coordinates, from the rendered geometry itself.
+// Sheet cells in millimetres on paper, from the rendered geometry itself. The
+// furniture layers draw in millimetres; their transform maps them to drawing
+// units, so the drawing and the plan's own extent are mapped back with it.
 const sheetBoxes = (page) => page.evaluate(() => {
+  const layer = document.getElementById('layer-titleblock');
+  const m = layer.transform.baseVal.consolidate().matrix;
+  const toMm = (r) => ({ x: (r.x - m.e) / m.a, y: (r.y - m.f) / m.d, w: r.w / m.a, h: r.h / m.d });
   const box = (node) => { if (!node) return null; const b = node.getBBox(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
   const rect = (n) => ({ x: +n.getAttribute('x'), y: +n.getAttribute('y'), w: +n.getAttribute('width'), h: +n.getAttribute('height') });
-  const drawing = rect(document.getElementById('paper-rect'));
-  const sheet = rect(document.getElementById('sheet-rect'));
-  // Beside a raster only the strip is framed; the printable area is then the
-  // paper less one grid unit on every side, where the border would stand.
-  const node = document.querySelector('#layer-sheet [data-sheet="border"]'), unit = 24 * drawing.w / 2000;
-  const border = node ? rect(node) : { x: sheet.x + unit, y: sheet.y + unit, w: sheet.w - 2 * unit, h: sheet.h - 2 * unit };
-  const strip = document.querySelector('#layer-sheet [data-sheet="strip"]');
-  return { drawing, border, sheet, strip: strip ? rect(strip) : null,
+  const union = (a, b) => { const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }; };
+  let drawing = rect(document.getElementById('paper-rect'));
+  for (const id of ['layer-symbols', 'layer-badges']) { const b = box(document.getElementById(id)); if (b && (b.w || b.h)) drawing = union(drawing, b); }
+  const sheet = document.getElementById('layer-sheet');
+  return { drawing: toMm(drawing), sheet: toMm(rect(document.getElementById('sheet-rect'))),
+    border: box(document.querySelector('#layer-sheet [data-sheet="frame"]')),
+    arrangement: sheet.dataset.arrangement, paper: sheet.dataset.paper,
     scale: box(document.querySelector('#layer-scalebar [data-sheet="scale"]')),
-    card: box(document.querySelector('#layer-titleblock [data-sheet="card"]')),
-    viewBox: null };
+    card: box(document.querySelector('#layer-titleblock [data-sheet="block"]')),
+    key: box(document.querySelector('#layer-titleblock [data-sheet="key"]')),
+    notes: box(document.querySelector('#layer-titleblock [data-sheet="notes"]')) };
 });
 const intersects = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-const inside = (a, b) => a.x >= b.x - 1e-6 && a.y >= b.y - 1e-6 && a.x + a.w <= b.x + b.w + 1e-6 && a.y + a.h <= b.y + b.h + 1e-6;
+const inside = (a, b) => a.x >= b.x - 1e-3 && a.y >= b.y - 1e-3 && a.x + a.w <= b.x + b.w + 1e-3 && a.y + a.h <= b.y + b.h + 1e-3;
 function assertSheet(boxes, { scale = true } = {}) {
-  assert.ok(boxes.card, 'camera plan card drawn');
-  assert.ok(!intersects(boxes.card, boxes.drawing), 'card stays off the base drawing');
-  assert.ok(inside(boxes.card, boxes.border), 'card inside the sheet border');
+  assert.ok(boxes.card, 'title block drawn');
+  assert.ok(!intersects(boxes.card, boxes.drawing), 'title block stays off the drawing');
+  assert.ok(inside(boxes.card, boxes.border), 'title block inside the frame');
+  assert.ok(inside(boxes.drawing, boxes.border), 'drawing inside the frame');
+  for (const part of ['key', 'notes']) {
+    if (!boxes[part]) continue;
+    assert.ok(!intersects(boxes[part], boxes.drawing), part + ' stays off the drawing');
+    assert.ok(!intersects(boxes[part], boxes.card), part + ' clear of the title block');
+    assert.ok(inside(boxes[part], boxes.border), part + ' inside the frame');
+  }
   if (scale) {
     assert.ok(boxes.scale, 'scale bar drawn');
     assert.ok(!intersects(boxes.scale, boxes.drawing), 'scale bar stays off the base drawing');
-    assert.ok(!intersects(boxes.scale, boxes.card), 'scale bar and card do not overlap');
-    assert.ok(inside(boxes.scale, boxes.border), 'scale bar inside the sheet border');
+    assert.ok(!intersects(boxes.scale, boxes.card), 'scale bar and title block do not overlap');
+    assert.ok(inside(boxes.scale, boxes.border), 'scale bar inside the frame');
   } else {
     assert.equal(boxes.scale, null, 'no scale bar without trusted scale');
   }
-  assert.ok(inside(boxes.border, boxes.sheet), 'border inside the paper');
+  assert.ok(inside(boxes.border, boxes.sheet), 'frame inside the paper');
 }
 // The aim line of each coverage group starts at the lens origin.
 const coneOrigin = (page, index) => page.evaluate((index) => {
@@ -170,20 +182,20 @@ try {
   await page.mouse.click(plan.x + plan.width * 0.3, plan.y + plan.height * 0.2);
   assert.equal(await page.locator('#cam-reach').inputValue(), await page.locator('#cam-reach-max').inputValue(), 'new crane at maximum extension');
 
-  // Sheet: scale bar and card off the drawing and off each other.
+  // Sheet: scale bar, key, notes and title block off the drawing and off each other.
   let boxes = await sheetBoxes(page);
   assertSheet(boxes);
-  assert.ok(boxes.card.x >= content.width || boxes.card.y >= content.height, 'card in a strip beside or below the drawing');
   const svgOut = await download(page, 'action-export-svg');
   const viewBox = svgOut.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number);
-  near(viewBox[0], boxes.sheet.x, 0.01, 'export starts at the paper edge');
-  near(viewBox[2], boxes.sheet.w, 0.01, 'export spans the whole sheet');
+  assert.deepEqual(viewBox, [0, 0, 841, 594], 'export is the A1 sheet in millimetres');
+  near(boxes.sheet.x, 0, 1e-3, 'paper starts at the sheet origin');
+  near(boxes.sheet.w, 841, 1e-3, 'paper spans the whole sheet');
   assert.match(svgOut, /clip-path="url\(#drawing-clip\)"/, 'coverage clipped to the drawing in the export');
 
   // A click on the title strip in place mode places nothing.
   const symbolCount = await page.locator('#layer-symbols > g').count();
   await page.locator('[data-mount="crane"]').click();
-  const cardBox = await page.locator('#layer-titleblock [data-sheet="card"]').boundingBox();
+  const cardBox = await page.locator('#layer-titleblock [data-sheet="block"]').boundingBox();
   await page.mouse.click(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
   assert.equal(await page.locator('#layer-symbols > g').count(), symbolCount, 'no position placed on the title strip');
   await page.locator('#mode-select').click();
@@ -209,12 +221,13 @@ try {
   assert.equal(Number(await page.locator('#cam-tail').inputValue()), 2.55, 'converted jib takes the crane rear arm');
   assert.equal(await page.locator('#layer-handles [data-role="telescope"]').count(), 1, 'converted jib telescopes');
 
-  // Portrait studio: the strip moves to the foot.
+  // Portrait studio: on landscape paper the drawing takes the frame beside a
+  // right-hand column.
   const portraitContent = { width: 1200, height: 1800 };
   await load(page, project(portraitContent, { background: { href: await raster(page, portraitContent), ...portraitContent } }));
   boxes = await sheetBoxes(page);
   assertSheet(boxes);
-  assert.ok(boxes.card.y >= portraitContent.height, 'portrait drawing takes a foot strip');
+  assert.equal(boxes.arrangement, 'column', 'portrait drawing beside a right-hand column');
 
   await page.context().close();
 
@@ -227,9 +240,9 @@ try {
   assertSheet(boxes, { scale: false });
   await study.context().close();
 
-  // A long, shallow drawing with seven mount types: a right-hand column cannot
-  // hold the card and the scale bar, so the strip goes to the foot and nothing
-  // leaves the paper. A crane at the right edge, short of its maximum, keeps
+  // A long, shallow drawing with seven mount types prints at a larger scale
+  // above a band along the foot than beside a column, and nothing leaves the
+  // paper. A crane at the right edge, short of its maximum, keeps
   // its full-extension phantom on the drawing.
   const pano = await open({ width: 1440, height: 900 });
   await pano.goto(url);
@@ -241,11 +254,10 @@ try {
     cameras: [tripod, edgeCrane, { ...jib, x: 1400, y: 400 }, ...extra], nextNumber: 20 }));
   boxes = await sheetBoxes(pano);
   assertSheet(boxes);
-  assert.ok(boxes.card.y >= panoContent.height, 'panoramic drawing takes a foot strip');
-  assert.ok(boxes.strip && inside(boxes.card, boxes.strip), 'card inside the framed strip beside a raster');
+  assert.equal(boxes.arrangement, 'band', 'panoramic drawing above a band along the foot');
   const panoSvg = await download(pano, 'action-export-svg');
   const panoView = panoSvg.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number);
-  assert.ok(panoView[1] <= boxes.card.y && panoView[1] + panoView[3] >= boxes.card.y + boxes.card.h, 'export holds the whole card');
+  assert.ok(inside(boxes.card, { x: panoView[0], y: panoView[1], w: panoView[2], h: panoView[3] }), 'export holds the whole title block');
   const ghost = await pano.evaluate(() => ({
     right: document.getElementById('paper-rect').getBoundingClientRect().right,
     parts: [...document.querySelectorAll('#layer-symbols [data-ghost="full-extension"]')].map((n) => ({ tag: n.tagName, right: n.getBoundingClientRect().right }))
@@ -309,12 +321,12 @@ try {
   await select(viewer, '2');
   assert.equal(await viewer.locator('#layer-handles [data-role="telescope"]').count(), 0, 'no telescope grip for a read-only viewer');
   // A published position study carries no base drawing, so its scale is not
-  // trusted and the sheet has a card but no graphic scale.
+  // trusted and the sheet has a title block but no graphic scale.
   assertSheet(await sheetBoxes(viewer), { scale: false });
   await viewer.context().close();
 
   assert.deepEqual(errors, []);
-  console.log('Crane extension, telescope drag, sheet strip and public view: passed');
+  console.log('Crane extension, telescope drag, sheet furniture and public view: passed');
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));
