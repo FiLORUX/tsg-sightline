@@ -551,6 +551,26 @@ try {
   assert.equal(await hall.locator('#layer-symbols').getAttribute('clip-path'), null, 'positions are never cut');
   assert.equal(await hall.locator('#layer-badges').getAttribute('clip-path'), null, 'badges are never cut');
 
+  // A label never floats outside the viewport: positions at the crop's left
+  // and right edges, each crowded on its inner side, have their labels on
+  // the inner side all the same, on screen and in the exported sheet.
+  // A crop well inside the drawing, so the outer side of an edge position
+  // is still drawing, not paper's edge.
+  const EDGE_CROP = { x: 300, y: 200, width: 600, height: 400 };
+  const edgeCameras = [cam('e1', '1', 'tripodHeavy', 320, 350, 0), cam('e2', '2', 'tripodHeavy', 375, 350, 0),
+    { ...cam('e3', '3', 'tripodHeavy', 880, 450, 0), label: 'Long edge label' }, cam('e4', '4', 'tripodHeavy', 825, 450, 0),
+    cam('e5', '5', 'tripodHeavy', 600, 215, 0), cam('e6', '6', 'tripodHeavy', 600, 585, 0)];
+  await loadText(hall, JSON.stringify(hallProject({ cameras: edgeCameras, underlay: { crop: { ...EDGE_CROP } }, nextNumber: 7 })));
+  const labelBoxes = (root) => [...root.querySelectorAll('#layer-badges g[data-id] > rect')].map((n) => ({ x: +n.getAttribute('x'), y: +n.getAttribute('y'), w: +n.getAttribute('width'), h: +n.getAttribute('height') }));
+  const screenLabels = await hall.evaluate((src) => (new Function('return ' + src))()(document), labelBoxes.toString());
+  assert.equal(screenLabels.length, 12, 'two frames per label');
+  const cropBox = { x: EDGE_CROP.x, y: EDGE_CROP.y, w: EDGE_CROP.width, h: EDGE_CROP.height };
+  for (const r of screenLabels) assert.ok(inside(r, cropBox), 'label inside the crop on screen: ' + JSON.stringify(r));
+  const edgeSvg = await download(hall, 'action-export-svg');
+  const sheetLabels = await hall.evaluate(([text, src]) => (new Function('return ' + src))()(new DOMParser().parseFromString(text, 'image/svg+xml')), [edgeSvg, labelBoxes.toString()]);
+  assert.deepEqual(sheetLabels, screenLabels, 'the sheet carries the same labels');
+  await loadText(hall, richText);
+
   // Fields, numbered notes and the Rev. split.
   a = await assembly(hall);
   assert.deepEqual(a.notes, ['Notes', '1. CAMERA PLACEMENT AND POSE REQUIRE REVIEW', '2. GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL',

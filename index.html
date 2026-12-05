@@ -2764,7 +2764,7 @@
 
   function renderBadges() {
     clear(layers.badges);
-    const A=annotation(),size=42*A,font=18*A,hh=29*A,cams=state.cameras;
+    const A=annotation(),size=42*A,font=18*A,hh=29*A,cams=state.cameras,view=underlayRect();
     const occupied=cams.map(c=>({x:c.x-size*.55,y:c.y-size*.55,w:size*1.1,h:size*1.1}));
     // An arm is drawn at its true length, so a label is kept off the boom from
     // the counterweight to the furthest head position, not only off the badge.
@@ -2784,9 +2784,17 @@
       const label=(raw.length>32?raw.slice(0,31)+'…':raw)+(alt?' · ALT':'')+(c.rf?' · RF':'');
       const nw=Math.max(31*A,(n.length*11+12)*A),w=nw+Math.max(0,label.length*font*.61+12*A),gap=size*.64;
       const candidates=[{x:c.x+gap,y:c.y-hh/2},{x:c.x-gap-w,y:c.y-hh/2},{x:c.x-w/2,y:c.y+gap},{x:c.x-w/2,y:c.y-gap-hh},{x:c.x+gap,y:c.y+gap},{x:c.x-gap-w,y:c.y+gap},{x:c.x+gap,y:c.y-gap-hh},{x:c.x-gap-w,y:c.y-gap-hh}].map(p=>({...p,w,h:hh}));
-      const fits=p=>p.x>=3*A&&p.y>=3*A&&p.x+p.w<=state.content.width-3*A&&p.y+p.h<=state.content.height-3*A;
-      const cost=p=>occupied.reduce((n,q)=>n+(collides(p,q)?1:0),0)+(fits(p)?0:100);
-      const pos=candidates.reduce((a,b)=>cost(a)<=cost(b)?a:b);occupied.push(pos);rows.push({c,ink,n,label,nw,pos,alt});
+      // A label never stands outside the plan's viewport (the crop, or the
+      // whole drawing), on screen or on the sheet: a candidate outside it is
+      // taken only when no candidate lies inside, however crowded the inside
+      // ones are, so a position at the viewport's edge has its label flipped
+      // to the inner side. Where no candidate fits, the best is moved along
+      // each axis just far enough to stand inside.
+      const fits=p=>p.x>=view.x+3*A&&p.y>=view.y+3*A&&p.x+p.w<=view.x+view.w-3*A&&p.y+p.h<=view.y+view.h-3*A;
+      const cost=p=>occupied.reduce((n,q)=>n+(collides(p,q)?1:0),0)+(fits(p)?0:1e6);
+      const best=candidates.reduce((a,b)=>cost(a)<=cost(b)?a:b);
+      const pos=fits(best)?best:{...best,x:clamp(best.x,view.x+3*A,Math.max(view.x+3*A,view.x+view.w-3*A-best.w)),y:clamp(best.y,view.y+3*A,Math.max(view.y+3*A,view.y+view.h-3*A-best.h))};
+      occupied.push(pos);rows.push({c,ink,n,label,nw,pos,alt});
     }
     for(const {c,ink,n,label,nw,pos,alt} of rows){
       const g=create('g',{'data-role':'body','data-id':c.id,style:'cursor:move'}),x=pos.x,y=pos.y,w=pos.w;
