@@ -4833,6 +4833,7 @@
     state.background = null;
     state.vector = null;
     state.underlay = null;
+    loadedUnderlay = null;
     state.content = { ...DEFAULT_CONTENT };
     state.pxPerMetre = 20;
     state.calibrated = false;
@@ -5787,6 +5788,21 @@
      writes back to the same file where the browser allows it, and a share
      link that carries positions and title block but never the drawing. */
 
+  // A text field can hold its loaded value only in a normalised form: a
+  // textarea turns CRLF into LF and a single-line input drops line breaks.
+  // Until the operator edits the field, the value as loaded is written back,
+  // so a hand-edited file still saves byte for byte.
+  let loadedMeta = {};
+  function loadedText(key, value) {
+    const loaded = loadedMeta[key];
+    return loaded && loaded.shown === value ? loaded.raw : value;
+  }
+  // An underlay that is not an object (a hand-edited array, string or null)
+  // drives nothing, but is written back as it was loaded until the operator
+  // gives the drawing an underlay of its own.
+  let loadedUnderlay = null;
+  const plainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
   function buildProject() {
     return {
       format: 'camera-plan/6',
@@ -5798,8 +5814,8 @@
         author: el('meta-author').value,
         // Written only when filled in, after the older fields, so a project
         // saved before they existed is written back byte for byte.
-        ...(el('meta-client').value !== '' ? { client: el('meta-client').value } : {}),
-        ...(el('meta-notes').value !== '' ? { notes: el('meta-notes').value } : {})
+        ...(el('meta-client').value !== '' ? { client: loadedText('client', el('meta-client').value) } : {}),
+        ...(el('meta-notes').value !== '' ? { notes: loadedText('notes', el('meta-notes').value) } : {})
       },
       sheet: { ...state.sheet },
       content: state.content,
@@ -5812,7 +5828,7 @@
       vector: state.vector,
       // Omitted when absent, so a project saved before crops existed is
       // written back byte for byte.
-      underlay: state.underlay || undefined,
+      underlay: state.underlay || (loadedUnderlay ? loadedUnderlay.value : undefined),
       logo: state.logo,
       cameras: state.cameras,
       dimensions: state.dimensions,
@@ -5889,10 +5905,15 @@
     state.selectedId = null;
     if ('logo' in project) state.logo = project.logo || null;
     // The underlay belongs to the base drawing: a file without a drawing that
-    // is opened over one already loaded keeps the loaded drawing's crop. It
-    // is kept exactly as loaded, key order included, even when its crop does
-    // not fit the plan, so saving never rewrites it.
-    if (carriesPlan || 'underlay' in project) state.underlay = project.underlay && typeof project.underlay === 'object' ? project.underlay : null;
+    // is opened over one already loaded keeps the loaded drawing's crop, the
+    // same rule as its content frame, because a crop measured on another
+    // drawing would cut the wrong part of this one. It is kept exactly as
+    // loaded, key order included, even when its crop does not fit the plan,
+    // so saving never rewrites it.
+    if (carriesPlan || !(state.background || state.vector)) {
+      state.underlay = plainObject(project.underlay) ? project.underlay : null;
+      loadedUnderlay = 'underlay' in project && !plainObject(project.underlay) ? { value: project.underlay } : null;
+    }
     if (project.sheet) {
       state.sheet = { paper: project.sheet.paper || 'A3', ratio: String(project.sheet.ratio || 'fit') };
       el('sheet-paper').value = state.sheet.paper;
@@ -5906,6 +5927,10 @@
     el('meta-author').value = meta.author || '';
     el('meta-client').value = typeof meta.client === 'string' ? meta.client : '';
     el('meta-notes').value = typeof meta.notes === 'string' ? meta.notes : '';
+    loadedMeta = {};
+    for (const key of ['client', 'notes']) {
+      if (typeof meta[key] === 'string') loadedMeta[key] = { raw: meta[key], shown: el('meta-' + key).value };
+    }
     if (state.vector) el('vector-units').value = state.vector.units;
     buildLayerList();
     render();
