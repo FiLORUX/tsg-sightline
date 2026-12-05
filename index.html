@@ -3573,6 +3573,13 @@
   // the length of a building and both ends cannot be on screen at a useful zoom.
   const CLICK_TOLERANCE = 4;
 
+  // The title strip is sheet furniture, not floor: a position placed on the
+  // card or the scale bar would be printed over them.
+  function onTitleStrip(world) {
+    const strip = sheetLayout().strip;
+    return world.x >= strip.x && world.x <= strip.x + strip.w && world.y >= strip.y && world.y <= strip.y + strip.h;
+  }
+
   function performModeClick(world) {
     if (state.mode === 'path') {
       const camera = selected();
@@ -3584,6 +3591,9 @@
     }
 
     if (state.mode === 'place') {
+      // The click is ignored on the title strip and place mode stays on, so the
+      // next click on the drawing places the position.
+      if (onTitleStrip(world)) return;
       addCamera(world, state.pendingMount);
       lastPlacement = performance.now();
       setMode('select');
@@ -3861,7 +3871,9 @@
     if (state.mode !== 'select') return;
     if (performance.now() - lastPlacement < 500) return;
     if (event.target.closest('[data-role]')) return;
-    addCamera(eventToWorld(event), state.pendingMount);
+    const world = eventToWorld(event);
+    if (onTitleStrip(world)) return;
+    addCamera(world, state.pendingMount);
   });
 
   svg.addEventListener('wheel', (event) => {
