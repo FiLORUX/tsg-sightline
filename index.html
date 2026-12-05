@@ -1452,7 +1452,9 @@
         const band = Math.max(cardH, barH);
         strip = { x: 0, y: H + unit, w: W, h: band, side };
         card = { x: Math.max(0, W - cardW), y: strip.y + band - cardH, w: cardW, h: cardH };
-        scale = trusted ? { x: 0, y: strip.y + band - barH, w: cardW, h: barH } : null;
+        // The bar stands one grid unit clear of the strip's foot, so its caption
+        // never sits on the strip's edge.
+        scale = trusted ? { x: 0, y: strip.y + Math.max(0, band - barH - unit), w: cardW, h: barH } : null;
       }
       // The column holds the card with the scale bar stacked above it, so it is
       // only usable when that stack fits within the drawing's own height. A
@@ -2951,13 +2953,23 @@
     layers.sheetRect.setAttribute('fill', state.background ? '#ffffff' : '#f4f2ec');
     clear(layers.sheet);
     const hairline = { fill: 'none', stroke: '#161b20', 'stroke-width': 0.8, 'vector-effect': 'non-scaling-stroke' };
-    layers.sheet.appendChild(create('rect', { ...hairline, x: border.x, y: border.y, width: border.w, height: border.h, 'data-sheet': 'border' }));
-    // The divider runs the full height (or width) of the border between the
-    // drawing and the title strip, half a grid unit from each.
-    const d = strip.side === 'right'
-      ? { x1: width + layout.unit / 2, y1: border.y, x2: width + layout.unit / 2, y2: border.y + border.h }
-      : { x1: border.x, y1: height + layout.unit / 2, x2: border.x + border.w, y2: height + layout.unit / 2 };
-    layers.sheet.appendChild(create('line', { ...hairline, ...d, 'data-sheet': 'divider' }));
+    if (state.background) {
+      // A client raster already carries its own sheet edge and drawing border,
+      // and a third frame of ours around it reads as three nested boxes rather
+      // than one drawing. The raster therefore stands on clear paper as it is,
+      // and only the title strip is framed: a panel exactly as long as the
+      // drawing's side, which the camera plan card shares its outer edges
+      // with, the way a title block shares the sheet border.
+      layers.sheet.appendChild(create('rect', { ...hairline, x: strip.x, y: strip.y, width: strip.w, height: strip.h, 'data-sheet': 'strip' }));
+    } else {
+      layers.sheet.appendChild(create('rect', { ...hairline, x: border.x, y: border.y, width: border.w, height: border.h, 'data-sheet': 'border' }));
+      // The divider runs the full height (or width) of the border between the
+      // drawing and the title strip, half a grid unit from each.
+      const d = strip.side === 'right'
+        ? { x1: width + layout.unit / 2, y1: border.y, x2: width + layout.unit / 2, y2: border.y + border.h }
+        : { x1: border.x, y1: height + layout.unit / 2, x2: border.x + border.w, y2: height + layout.unit / 2 };
+      layers.sheet.appendChild(create('line', { ...hairline, ...d, 'data-sheet': 'divider' }));
+    }
     // Coverage and envelopes stop at the drawing frame. A frustum is a claim
     // about the venue, and beyond the drawing there is no venue to claim it on;
     // on the printed sheet it would also run across the title strip.

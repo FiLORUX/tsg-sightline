@@ -73,10 +73,15 @@ const download = async (page, id) => {
 // Sheet cells in drawing coordinates, from the rendered geometry itself.
 const sheetBoxes = (page) => page.evaluate(() => {
   const box = (node) => { if (!node) return null; const b = node.getBBox(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
-  const border = document.querySelector('#layer-sheet [data-sheet="border"]');
   const rect = (n) => ({ x: +n.getAttribute('x'), y: +n.getAttribute('y'), w: +n.getAttribute('width'), h: +n.getAttribute('height') });
   const drawing = rect(document.getElementById('paper-rect'));
-  return { drawing, border: rect(border), sheet: rect(document.getElementById('sheet-rect')),
+  const sheet = rect(document.getElementById('sheet-rect'));
+  // Beside a raster only the strip is framed; the printable area is then the
+  // paper less one grid unit on every side, where the border would stand.
+  const node = document.querySelector('#layer-sheet [data-sheet="border"]'), unit = 24 * drawing.w / 2000;
+  const border = node ? rect(node) : { x: sheet.x + unit, y: sheet.y + unit, w: sheet.w - 2 * unit, h: sheet.h - 2 * unit };
+  const strip = document.querySelector('#layer-sheet [data-sheet="strip"]');
+  return { drawing, border, sheet, strip: strip ? rect(strip) : null,
     scale: box(document.querySelector('#layer-scalebar [data-sheet="scale"]')),
     card: box(document.querySelector('#layer-titleblock [data-sheet="card"]')),
     viewBox: null };
