@@ -1544,10 +1544,9 @@
   // row that must wrap its camera numbers, and a notes field longer than
   // one note, grows in steps of half a row (lines 4 mm apart). The panel
   // abuts the title block and its revision table, so they read as one
-  // assembly. On a trusted
-  // scale the panel's first row is the scale bar, two rows (18 mm) tall,
-  // its lettering and bar 3.25 mm below the row's top, so the 10.5 mm of
-  // ink stands centred in it.
+  // assembly. On a trusted scale the panel's first row is the scale bar,
+  // two rows (18 mm) tall, its lettering and bar 3.25 mm below the row's
+  // top, so the 10.5 mm of ink stands centred in it.
   // Each key entry leads with its rig's approved pictogram, 8 by 6 mm (the
   // registry's 64 by 48 view box), 1.5 mm in from the cell's rule and 1.5 mm
   // before its label. Drawing and measuring use the same figures.
@@ -1813,7 +1812,9 @@
       ? measureText(line, NOTE_HEIGHT) <= width - indent
       : measureText(prefix + line, NOTE_HEIGHT) <= width);
     let line = null;
-    for (const word of text.split(' ')) {
+    // Composed (NFC) first, so a break between characters never parts a
+    // letter from an accent stored after it.
+    for (const word of text.normalize('NFC').split(' ')) {
       const candidate = line === null ? word : line + ' ' + word;
       if (fits(candidate)) { line = candidate; continue; }
       if (line !== null) lines.push(line);
@@ -3158,7 +3159,7 @@
   });
   // Letters of the Nordic and German alphabets that Unicode does not
   // decompose into a base letter and an accent, so neither the Hershey set
-  // nor the accent fallback below can letter them: each is composed from
+  // nor the accent composition below can letter them: each is composed from
   // Hershey strokes in the same units, deterministically. The slashed O and
   // o are the Hershey O and o crossed by one stroke from below the baseline
   // on the left to above the letter on the right. The ligatures AE and ae
@@ -3297,10 +3298,13 @@
   // Each glyph of text with the pen it is drawn from, in Hershey units from
   // 0, and the width of the whole: the advances plus the pair spaces.
   // Drawing, measuring, placing and the ink boxes all set text from here.
+  // The text is taken in its composed form (NFC): a letter pasted from a
+  // system that stores it decomposed, u followed by a combining diaeresis,
+  // is the same ü and is lettered as one, not as a u and a question mark.
   function letterRun(text) {
     const glyphs = [];
     let pen = 0, previous = null;
-    for (const ch of text) {
+    for (const ch of text.normalize('NFC')) {
       const glyph = letterGlyph(ch);
       if (previous) pen += pairSpace(previous, glyph);
       glyphs.push({ glyph, pen });

@@ -86,6 +86,10 @@ composedAs('Ó', 'O', plain(font.glyphs.O.strokes), accentOf('É', 'E'));
 composedAs('ý', 'y', plain(font.glyphs.y.strokes), accentOf('é', 'e'));
 composedAs('ï', 'i', plain(font.glyphs.i.strokes.slice(1)), accentOf('ä', 'a'));
 assert.equal(letterGlyph('ü'), letterGlyph('ü'), 'a composed letter is composed once');
+// A letter stored decomposed (u and a combining diaeresis, as some systems
+// paste it) is lettered as the one composed letter, not as u and a '?'.
+assert.equal(letteringPath('u\u0308', 0, 0, 2.5), letteringPath('\u00fc', 0, 0, 2.5), 'decomposed ü lettered as ü');
+assert.equal(measureText('U\u0308BER', 2.5), measureText('\u00dcBER', 2.5), 'decomposed Ü measured as Ü');
 assert.deepEqual(plain(context.sheetMissing), [], 'composed accented letters not recorded as missing');
 // Every Latin-1 letter with an accent is either lettered with it or named;
 // none is lettered as its bare base letter.
