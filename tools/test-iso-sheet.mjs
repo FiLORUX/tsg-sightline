@@ -1086,6 +1086,15 @@ try {
   const exported = vectorSvg.match(/<g id="layer-vector"[^>]*>(.*?)<\/g>/s)[1];
   assert.equal((exported.match(/d="([^"]*)"/)[1].match(/M/g) || []).length, 1, 'the line outside the crop is not in the export');
   assert.equal(await runs(), 2, 'the editor still holds the whole drawing');
+  // In the print sheet the DXF linework keeps its non-scaling 0.9 px
+  // stroke (about 0.24 mm on paper, an ISO 128 thin line) under the
+  // print copy's own crop clip.
+  await hall.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+  const printed = await hall.evaluate(() => [...document.querySelectorAll('#print-layer-vector path')].map((n) => ({
+    effect: n.getAttribute('vector-effect'), width: n.getAttribute('stroke-width'), clip: n.closest('[clip-path]')?.getAttribute('clip-path') })));
+  assert.ok(printed.length > 0, 'the print sheet carries the DXF linework');
+  for (const p of printed) assert.deepEqual(p, { effect: 'non-scaling-stroke', width: '0.9', clip: 'url(#print-underlay-clip)' }, 'DXF linework printed thin under the crop clip');
+  await hall.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await hall.context().close();
 
   assert.deepEqual(errors, []);
