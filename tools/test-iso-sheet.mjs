@@ -694,6 +694,29 @@ try {
   assert.doesNotMatch(await hall.locator('#readout-plot').textContent(), /Notes does not fit/);
   await hall.locator('#meta-notes').fill('');
 
+  // The client and the base drawing reference keep 2.5 mm lettering too and
+  // wrap like a note, whole and verbatim, without a number.
+  const longClient = Array.from({ length: 12 }, (_, i) => 'CLIENT' + String(i).padStart(2, '0')).join(' / ');
+  const longReference = Array.from({ length: 14 }, (_, i) => 'REFERENCE' + String(i).padStart(2, '0')).join(' · ');
+  await hall.locator('#meta-client').fill(longClient);
+  await hall.locator('#underlay-reference').fill(longReference);
+  await hall.locator('#underlay-reference').dispatchEvent('change');
+  const fieldLines = (id) => hall.evaluate((id) => [...document.querySelectorAll(`#layer-titleblock [data-sheet="${id}"] [data-lettering]`)].slice(1).map((n) => ({
+    text: n.getAttribute('aria-label'), x: +n.dataset.x, y: +n.dataset.y, size: n.dataset.height })), id);
+  for (const [id, value] of [['client', longClient], ['base-drawing', longReference]]) {
+    const wrapped = await fieldLines(id);
+    assert.ok(wrapped.length > 1, id + ' wraps');
+    assert.equal(wrapped.map((l) => l.text).join(' '), value, id + ' printed whole and verbatim');
+    assert.ok(wrapped.every((l) => l.size === '2.5' && Math.abs(l.x - wrapped[0].x) < 1e-9 && !l.text.includes('\u2026')), id + ' at 2.5 mm, flush left, nothing cut');
+    assert.ok(wrapped.every((l, i) => !i || Math.abs(l.y - wrapped[i - 1].y - 4) < 1e-9), id + ' lines 4 mm apart');
+    const box = await hall.evaluate((id) => document.querySelector(`#layer-titleblock [data-sheet="${id}"]`).getBBox().height, id);
+    assert.ok(box >= 7.3 + 4 * (wrapped.length - 1) - 2.5, id + ' field holds its lines');
+  }
+  assert.doesNotMatch(await hall.locator('#readout-plot').textContent(), /Client does not fit|Base drawing does not fit/);
+  await hall.locator('#meta-client').fill('');
+  await hall.locator('#underlay-reference').fill('');
+  await hall.locator('#underlay-reference').dispatchEvent('change');
+
   // Remove plan drops the underlay with the drawing.
   await loadText(hall, richText);
   await hall.locator('#action-clear-plan').click();

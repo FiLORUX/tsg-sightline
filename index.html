@@ -1767,10 +1767,11 @@
   // or cut: a note is printed whole or not at all. A note too long for the
   // panel wraps at a space onto continuation lines indented by the width of
   // its number, so the numbers stand clear in a column of their own. A
-  // single word wider than the panel breaks between characters.
+  // single word wider than the panel breaks between characters. The Client
+  // and Base drawing values wrap the same way, without a number.
   const NOTE_HEIGHT = 2.5;
-  function wrapNote(number, text, width) {
-    const prefix = `${number}. `, indent = measureText(prefix, NOTE_HEIGHT);
+  function wrapNote(prefix, text, width) {
+    const indent = measureText(prefix, NOTE_HEIGHT);
     const lines = [];
     const fits = (line) => (lines.length
       ? measureText(line, NOTE_HEIGHT) <= width - indent
@@ -1794,18 +1795,22 @@
   }
 
   // The captioned fields below the key, top to bottom; a field without
-  // content is left out. Note lines take baselines 4 mm apart from 7.3 mm,
-  // continuation lines included, and the field ends 1.7 mm under the last,
-  // rounded up to half a row.
+  // content is left out. Every field letters its value at 2.5 mm and wraps
+  // it, never shrinking or cutting it: the client and the base drawing
+  // reference are as much a statement of record as a note. Lines take
+  // baselines 4 mm apart from 7.3 mm, continuation lines included, and a
+  // field ends 1.7 mm under its last line, rounded up to half a row.
   function panelFields() {
-    const notes = sheetNotes().map((note, i) => ({ ...note, ...wrapNote(i + 1, note.text, PANEL.w - 2.4) }));
-    const lines = notes.reduce((sum, note) => sum + note.lines.length, 0);
-    const fields = [{ id: 'notes', caption: 'Notes', notes,
-      h: Math.max(PANEL.field, Math.ceil((7.3 + PANEL.line * (lines - 1) + 1.7) / PANEL.step - 1e-9) * PANEL.step) }];
+    const width = PANEL.w - 2.4;
+    const field = (id, caption, notes) => {
+      const lines = notes.reduce((sum, note) => sum + note.lines.length, 0);
+      return { id, caption, notes, h: Math.max(PANEL.field, Math.ceil((7.3 + PANEL.line * (lines - 1) + 1.7) / PANEL.step - 1e-9) * PANEL.step) };
+    };
+    const fields = [field('notes', 'Notes', sheetNotes().map((note, i) => ({ ...note, ...wrapNote(`${i + 1}. `, note.text, width) })))];
     const client = el('meta-client').value.trim();
-    if (client) fields.push({ id: 'client', caption: 'Client', value: client, h: PANEL.field });
-    const reference = (state.background || state.vector) && typeof state.underlay?.reference === 'string' ? state.underlay.reference : '';
-    if (reference.trim()) fields.push({ id: 'base-drawing', caption: 'Base drawing', value: reference, h: PANEL.field });
+    if (client) fields.push(field('client', 'Client', [wrapNote('', client, width)]));
+    const reference = (state.background || state.vector) && typeof state.underlay?.reference === 'string' ? state.underlay.reference.trim() : '';
+    if (reference) fields.push(field('base-drawing', 'Base drawing', [wrapNote('', reference, width)]));
     return fields;
   }
 
@@ -3441,14 +3446,10 @@
       const group = g.appendChild(create('g', { 'data-sheet': field.id }));
       if (y > ruled.y + 1e-6) sheetLine(group, p.x, y, p.x + p.w, y, SHEET.thin);
       sheetText(group, field.caption, p.x + 1.2, y + 2.8, 1.8, { width: p.w - 2.4 });
-      if (field.notes) {
-        let line = 0;
-        for (const note of field.notes) {
-          note.lines.forEach((text, i) => sheetText(group, text, p.x + 1.2 + (i ? note.indent : 0), y + 7.3 + PANEL.line * line++,
-            NOTE_HEIGHT, { min: NOTE_HEIGHT }));
-        }
-      } else {
-        sheetText(group, field.value, p.x + 1.2, y + 7.3, 2.5, { width: p.w - 2.4, field: field.caption, place: 'panel' });
+      let line = 0;
+      for (const note of field.notes) {
+        note.lines.forEach((text, i) => sheetText(group, text, p.x + 1.2 + (i ? note.indent : 0), y + 7.3 + PANEL.line * line++,
+          NOTE_HEIGHT, { min: NOTE_HEIGHT }));
       }
       y += field.h;
     }
