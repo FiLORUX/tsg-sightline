@@ -90,6 +90,9 @@ const sheet = (page) => page.evaluate(() => {
     scale: box(document.querySelector('#layer-scalebar [data-sheet="scale"]')),
     key: box(document.querySelector('#layer-titleblock [data-sheet="key"]')),
     notes: box(document.querySelector('#layer-titleblock [data-sheet="notes"]')),
+    // The notes' lettering alone, without the rule above the field.
+    notesText: [...document.querySelectorAll('#layer-titleblock [data-sheet="notes"] text')].map(box).reduce(union),
+    panel: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="panel"]'); return n && rect(n); })(),
     centring: [...layer.querySelectorAll('[data-sheet="centring"]')].map((n) => +n.getAttribute('stroke-width')),
     trims: layer.querySelectorAll('[data-sheet="trim"]').length,
     size: layer.querySelector('[data-sheet="size"]')?.textContent,
@@ -183,12 +186,12 @@ try {
       assert.ok(!intersects(s[part], s.drawing), paper + ' ' + part + ' clear of the drawing');
     }
     for (const part of ['scale', 'key', 'notes']) assert.ok(!intersects(s[part], s.block), paper + ' ' + part + ' clear of the title block');
-    // Beside the block, the key's rules continue the block's 9 mm row grid
-    // and the notes stand in the block's bottom row.
+    // Beside the block, the panel stands on the frame like the block, and
+    // its ruled lines keep to the block's half-row grid.
     if (s.arrangement === 'band' && paper !== 'A4') {
-      near(s.key.y + s.key.h, s.block.y + 36, 1e-3, paper + ' key ends on the block\'s last row line');
-      near((s.block.y - s.key.y) % 9, 0, 1e-3, paper + ' key starts on the block\'s row grid');
-      assert.ok(s.notes.y >= s.block.y + 36 && s.notes.y + s.notes.h <= s.block.y + 45 + 1e-3, paper + ' notes in the block\'s bottom row');
+      near(s.panel.y + s.panel.h, s.block.y + s.block.h, 1e-3, paper + ' panel stands on the frame');
+      near(((s.block.y - s.key.y) % 4.5 + 4.5) % 4.5, 0, 1e-3, paper + ' key starts on the block\'s half-row grid');
+      assert.ok(s.notes.y >= s.key.y + s.key.h - 1e-3, paper + ' notes below the key');
     }
     // Lettering keeps at least 0.3 mm of white from every ruled line and from
     // the block's outline, and a value stands at least 1.5 mm under its caption.
@@ -219,7 +222,7 @@ try {
   await page.locator('#sheet-ratio').selectOption('5000');
   s = await sheet(page);
   assert.ok(s.scale.x >= s.frame.x + 0.35 + 0.2, 'A4 1:5000 scale bar figures clear of the frame line: ' + s.scale.x);
-  assert.ok(s.notes.x >= s.frame.x + 0.35 + 0.2, 'A4 notes clear of the frame line');
+  assert.ok(s.notesText.x >= s.frame.x + 0.35 + 0.2, 'A4 notes clear of the frame line');
   await page.locator('#sheet-ratio').selectOption('fit');
 
   // A fixed scale that does not fit names the smallest sheet that does.

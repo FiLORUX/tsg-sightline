@@ -201,15 +201,17 @@
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
 
-  input, select, button { font: inherit; color: inherit; }
+  input, select, textarea, button { font: inherit; color: inherit; }
 
-  input[type="text"], input[type="number"], select {
+  input[type="text"], input[type="number"], select, textarea {
     width: 100%; padding: 7px 9px; background: var(--chrome);
     border: 1px solid var(--line); border-radius: 5px;
     font-family: var(--font-data); font-size: 12.5px;
   }
 
-  input:focus-visible, select:focus-visible, button:focus-visible {
+  textarea { resize: vertical; line-height: 1.5; }
+
+  input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 1px;
   }
 
@@ -305,7 +307,7 @@
     .mode-bar { top:auto; bottom:64px; left:8px; right:8px; max-width:none; }
     .calibration-entry { top:auto; bottom:108px; left:8px; max-width:calc(100% - 16px); }
     .hint { top:auto; bottom:66px; z-index:3; max-width:calc(100% - 16px); }
-    .panel input[type="text"],.panel input[type="number"],.panel select { font-size:16px; }
+    .panel input[type="text"],.panel input[type="number"],.panel select,.panel textarea { font-size:16px; }
   }
 
   /* Printing hands the browser a sheet with physical dimensions rather than
@@ -524,6 +526,10 @@
         <label for="meta-venue">Venue</label>
         <input type="text" id="meta-venue" value="">
       </div>
+      <div class="field">
+        <label for="meta-client">Client</label>
+        <input type="text" id="meta-client" value="">
+      </div>
       <div class="row">
         <div class="field">
           <label for="meta-date">Date</label>
@@ -537,6 +543,10 @@
       <div class="field">
         <label for="meta-author">Drawn by</label>
         <input type="text" id="meta-author" value="">
+      </div>
+      <div class="field">
+        <label for="meta-notes">Sheet notes</label>
+        <textarea id="meta-notes" rows="3"></textarea>
       </div>
       <div class="field">
         <label for="action-load-logo">Production logo in the title block</label>
@@ -561,6 +571,10 @@
           <button id="action-clear-crop">Clear crop</button>
         </div>
         <div class="readout" id="readout-crop"></div>
+        <div class="field" style="margin-top:12px">
+          <label for="underlay-reference">Base drawing reference</label>
+          <input type="text" id="underlay-reference">
+        </div>
       </div>
       <div id="vector-controls" hidden>
         <div class="field" style="margin-top:12px">
@@ -1523,12 +1537,13 @@
     // Advance width over font size, the fallback when text cannot be measured.
     advance: 0.6
   };
-  // The furniture panel: scale bar, mount key in two columns, two notes.
-  // Key rows and the notes row are 9 mm, the title block's row pitch, so
-  // beside the block every ruled line of the key lies on the block's grid
-  // and the notes share its bottom row. A row that must wrap its camera
-  // numbers grows in steps of half a row (lines 4 mm apart).
-  const PANEL = { w: 180, scale: 12, row: 9, step: 4.5, line: 4, notes: 9, gap: 5 };
+  // The furniture panel: scale bar, mount key in two columns, then the
+  // numbered notes, the client and the base drawing reference as captioned
+  // fields. Key rows and captioned fields are 9 mm, the title block's row
+  // pitch, so beside the block the panel's ruled lines keep to its grid. A
+  // row that must wrap its camera numbers, and a notes field longer than
+  // one note, grows in steps of half a row (lines 4 mm apart).
+  const PANEL = { w: 180, scale: 12, row: 9, step: 4.5, line: 4, field: 9, gap: 5 };
 
   // The plan's own extent beyond the drawing (badges, symbols, dimensions),
   // in drawing units, measured after each render so the fit can include it.
@@ -1624,10 +1639,38 @@
     return { entries, rows, heights, h: heights.reduce((a, b) => a + b, 0) };
   }
 
+  // The sheet's numbered notes, in order: the two standing notes, then the
+  // operator's own, one per line of Sheet notes, each verbatim.
+  function sheetNotes() {
+    const notes = [
+      { text: 'CAMERA PLACEMENT AND POSE REQUIRE REVIEW', weight: 600 },
+      { text: 'GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL', weight: 500 }
+    ];
+    for (const line of el('meta-notes').value.split('\n')) {
+      if (line.trim()) notes.push({ text: line.trim(), weight: 500 });
+    }
+    return notes;
+  }
+
+  // The captioned fields below the key, top to bottom; a field without
+  // content is left out. Notes take baselines 4 mm apart from 7.3 mm, and
+  // the field ends 1.7 mm under the last, rounded up to half a row.
+  function panelFields() {
+    const notes = sheetNotes();
+    const fields = [{ id: 'notes', caption: 'Notes', notes,
+      h: Math.max(PANEL.field, Math.ceil((7.3 + PANEL.line * (notes.length - 1) + 1.7) / PANEL.step - 1e-9) * PANEL.step) }];
+    const client = el('meta-client').value.trim();
+    if (client) fields.push({ id: 'client', caption: 'Client', value: client, h: PANEL.field });
+    const reference = (state.background || state.vector) && typeof state.underlay?.reference === 'string' ? state.underlay.reference : '';
+    if (reference.trim()) fields.push({ id: 'base-drawing', caption: 'Base drawing', value: reference, h: PANEL.field });
+    return fields;
+  }
+
   function panelSize(trusted) {
-    const key = keyLayout();
+    const key = keyLayout(), fields = panelFields();
     const scale = trusted ? PANEL.scale : 0;
-    return { w: PANEL.w, h: (scale ? scale + PANEL.gap : 0) + key.h + PANEL.notes, scale, key: key.h, rows: key.rows, layout: key };
+    const below = fields.reduce((sum, field) => sum + field.h, 0);
+    return { w: PANEL.w, h: (scale ? scale + PANEL.gap : 0) + key.h + below, scale, key: key.h, rows: key.rows, layout: key, fields };
   }
 
   // A saved ratio outside the ISO 5455 list (1:25 or 1:250 from earlier
@@ -3315,19 +3358,21 @@
   }
 
   // The panel beside or above the title block: the scale bar (drawn by
-  // renderScaleBar), the mount key in two columns, and the two notes in a
-  // 9 mm row at the foot. Text keeps the block's 1.2 mm inset from a rule.
+  // renderScaleBar), the mount key in two columns, and the captioned fields
+  // below it, each section ruled off from the next and the whole outlined.
+  // Text keeps the block's 1.2 mm inset from a rule, and the fields use the
+  // block's own caption and value lettering.
   function renderPanel(g, layout) {
     const p = layout.panel, size = layout.size, plan = size.layout;
     let y = p.y + (size.scale ? size.scale + PANEL.gap : 0);
+    const ruled = { x: p.x, y, w: p.w, h: p.y + p.h - y };
+    g.appendChild(create('rect', { x: ruled.x, y: ruled.y, width: ruled.w, height: ruled.h, fill: '#ffffff', stroke: 'none', 'data-sheet': 'panel' }));
     if (plan.entries.length) {
       const key = g.appendChild(create('g', { 'data-sheet': 'key' }));
       const half = p.w / 2, ink = { line: SHEET_INK, solid: SHEET_INK, tint: SHEET_INK };
       const tops = plan.heights.map((_, r) => y + plan.heights.slice(0, r).reduce((a, b) => a + b, 0));
-      key.appendChild(create('rect', { x: p.x, y, width: p.w, height: size.key, fill: '#ffffff', stroke: 'none' }));
       for (let r = 1; r < plan.rows; r += 1) sheetLine(key, p.x, tops[r], p.x + p.w, tops[r], SHEET.fine);
       sheetLine(key, p.x + half, y, p.x + half, y + size.key, SHEET.fine);
-      sheetRect(key, { x: p.x, y, w: p.w, h: size.key }, SHEET.thin);
       plan.entries.forEach((entry, i) => {
         const row = i % plan.rows, x = p.x + Math.floor(i / plan.rows) * half;
         const top = tops[row], h = plan.heights[row], right = x + half - 1.5;
@@ -3347,11 +3392,19 @@
       });
       y += size.key;
     }
-    // Baselines at 3.5 and 7.3 mm, the second on the line of the title
-    // block's bottom row of values.
-    const notes = g.appendChild(create('g', { 'data-sheet': 'notes' }));
-    sheetText(notes, 'CAMERA PLACEMENT AND POSE REQUIRE REVIEW', p.x + 1.2, y + 3.5, 2.5, { weight: 600, width: p.w - 2.4, field: 'Notes', place: 'panel' });
-    sheetText(notes, 'GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL', p.x + 1.2, y + 7.3, 2.5, { width: p.w - 2.4, field: 'Notes', place: 'panel' });
+    for (const field of size.fields) {
+      const group = g.appendChild(create('g', { 'data-sheet': field.id }));
+      if (y > ruled.y + 1e-6) sheetLine(group, p.x, y, p.x + p.w, y, SHEET.thin);
+      sheetText(group, field.caption, p.x + 1.2, y + 2.8, 1.8, { width: p.w - 2.4 });
+      if (field.notes) {
+        field.notes.forEach((note, i) => sheetText(group, `${i + 1}. ${note.text}`, p.x + 1.2, y + 7.3 + PANEL.line * i, 2.5,
+          { weight: note.weight, width: p.w - 2.4, field: 'Notes', place: 'panel' }));
+      } else {
+        sheetText(group, field.value, p.x + 1.2, y + 7.3, 2.5, { weight: 600, width: p.w - 2.4, field: field.caption, place: 'panel' });
+      }
+      y += field.h;
+    }
+    sheetRect(g, ruled, SHEET.thin, { 'data-sheet': 'panel-outline' });
   }
 
   /* Chrome --------------------------------------------------------------- */
@@ -3461,6 +3514,8 @@
     } else if (!el('action-clear-crop').dataset.viewerLock) {
       el('action-clear-crop').disabled = false;
     }
+    const reference = el('underlay-reference');
+    if (document.activeElement !== reference) reference.value = typeof state.underlay?.reference === 'string' ? state.underlay.reference : '';
     if (!loaded || !crop) node.textContent = '';
     else if (cropEdit) node.textContent = `Crop x ${crop.x}, y ${crop.y} · ${crop.width} × ${crop.height} px`;
     else if (!appliedCrop()) node.textContent = 'Saved crop lies outside the plan and is not applied.';
@@ -4643,6 +4698,9 @@
       scheduleAutosave();
     });
   }
+  // The client and the notes add or grow fields in the panel, which moves
+  // the free area and can change the scale, so the whole sheet is laid out.
+  for (const id of ['meta-client', 'meta-notes']) el(id).addEventListener('input', render);
 
   el('sheet-paper').addEventListener('change', (e) => {
     state.sheet.paper = e.target.value;
@@ -4916,6 +4974,20 @@
     renderCropOverlay();
     updateCropReadout();
   }
+
+  // The reference is the operator's text, kept verbatim; an emptied field
+  // leaves no empty member behind in the project file.
+  el('underlay-reference').addEventListener('input', (event) => {
+    const value = event.target.value;
+    if (value) {
+      if (state.underlay) state.underlay.reference = value;
+      else state.underlay = { reference: value };
+    } else if (state.underlay && 'reference' in state.underlay) {
+      delete state.underlay.reference;
+      if (!Object.keys(state.underlay).length) state.underlay = null;
+    }
+    render();
+  });
 
   el('action-crop-plan').addEventListener('click', () => (cropEdit ? finishCropMode() : startCropMode()));
   el('action-clear-crop').addEventListener('click', () => {
@@ -5696,7 +5768,11 @@
         venue: el('meta-venue').value,
         date: el('meta-date').value,
         revision: el('meta-revision').value,
-        author: el('meta-author').value
+        author: el('meta-author').value,
+        // Written only when filled in, after the older fields, so a project
+        // saved before they existed is written back byte for byte.
+        ...(el('meta-client').value !== '' ? { client: el('meta-client').value } : {}),
+        ...(el('meta-notes').value !== '' ? { notes: el('meta-notes').value } : {})
       },
       sheet: { ...state.sheet },
       content: state.content,
@@ -5801,6 +5877,8 @@
     el('meta-date').value = meta.date || '';
     el('meta-revision').value = meta.revision || '';
     el('meta-author').value = meta.author || '';
+    el('meta-client').value = typeof meta.client === 'string' ? meta.client : '';
+    el('meta-notes').value = typeof meta.notes === 'string' ? meta.notes : '';
     if (state.vector) el('vector-units').value = state.vector.units;
     buildLayerList();
     render();
