@@ -2994,8 +2994,12 @@
       // than one drawing. The raster therefore stands on clear paper as it is,
       // and only the title strip is framed: a panel exactly as long as the
       // drawing's side, which the camera plan card shares its outer edges
-      // with, the way a title block shares the sheet border.
-      layers.sheet.appendChild(create('rect', { ...hairline, x: strip.x, y: strip.y, width: strip.w, height: strip.h, 'data-sheet': 'strip' }));
+      // with, the way a title block shares the sheet border. Beside the
+      // drawing the frame closes round the scale bar and the card only, so the
+      // block stands in the bottom corner as a title block does and no empty
+      // framed panel runs up the side of the plot.
+      const top = strip.side === 'right' ? Math.max(strip.y, (layout.scale ? layout.scale.y : layout.card.y) - layout.unit) : strip.y;
+      layers.sheet.appendChild(create('rect', { ...hairline, x: strip.x, y: top, width: strip.w, height: strip.y + strip.h - top, 'data-sheet': 'strip' }));
     } else {
       layers.sheet.appendChild(create('rect', { ...hairline, x: border.x, y: border.y, width: border.w, height: border.h, 'data-sheet': 'border' }));
       // The divider runs the full height (or width) of the border between the
