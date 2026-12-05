@@ -2658,7 +2658,9 @@
     const p = Grip.profile(camera);
     if (p.boomMode !== 'spatial') return { reach: Number(horizontal.toFixed(3)) };
     const co = Math.cos(toRadians(p.boomElevation));
-    return { grip: { ...p, boomLength: Number(clamp(horizontal / co, p.boomMin, p.boomMax).toFixed(4)) } };
+    // The stored grip is spread rather than the profile, so the profile's empty
+    // system, head and reference defaults are not written into saved data.
+    return { grip: { ...camera.grip, boomLength: Number(clamp(horizontal / co, p.boomMin, p.boomMax).toFixed(4)) } };
   }
 
   function renderCalibration() {
@@ -3373,7 +3375,7 @@
   // or the installed pivot-to-head length when spatial geometry is entered.
   function fullExtension(camera) {
     const p = Grip.profile(camera);
-    if (p.boomMode === 'spatial') return Number.isFinite(p.boomMax) ? { grip: { ...p, boomLength: p.boomMax } } : {};
+    if (p.boomMode === 'spatial') return Number.isFinite(p.boomMax) ? { grip: { ...camera.grip, boomLength: p.boomMax } } : {};
     return { reach: Number(camera.reachMax) || camera.reach };
   }
 
