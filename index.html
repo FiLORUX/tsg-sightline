@@ -2654,11 +2654,12 @@
     // is only a wash, so the head glyph it sits on still reads through it.
     const head = lensOrigin(camera);
     const r = Math.max(9 / state.view.k, 8 * A), length = r * 1.9;
-    // When the rotate handle lands on the head (a short or zero throw), the grip
-    // steps back along the arm just far enough to clear it. The drag keeps the
+    // When the rotate handle lands on or near the head (a short or zero throw),
+    // the grip steps back along the arm until its nose is half a grip width
+    // clear of the handle, whichever way the handle points. The drag keeps the
     // offset at which the grip was taken, so the step does not move the head.
-    const clearance = rotate ? length + rotate.radius : 0;
-    const back = rotate && Math.hypot(rotate.point.x - head.x, rotate.point.y - head.y) < clearance ? clearance : 0;
+    const gap = r * 0.5, apart = rotate ? Math.hypot(rotate.point.x - head.x, rotate.point.y - head.y) : Infinity;
+    const back = rotate && apart - rotate.radius < length + gap ? length + apart + rotate.radius + gap : 0;
     const centre = pointOnCircle(head.x, head.y, -back, h);
     const grip = create('g', {
       'data-role': 'telescope', 'data-id': camera.id, style: 'cursor:grab',
