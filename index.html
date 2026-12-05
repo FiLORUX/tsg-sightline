@@ -3574,10 +3574,12 @@
     }
     const reference = el('underlay-reference');
     if (document.activeElement !== reference) reference.value = typeof state.underlay?.reference === 'string' ? state.underlay.reference : '';
+    // A raster's content units are its pixels; a DXF's are the plan's own
+    // drawing units, which are not pixels and not a length.
+    const units = state.background ? 'px' : 'drawing units';
     if (!loaded || !crop) node.textContent = '';
-    else if (cropEdit) node.textContent = `Crop x ${crop.x}, y ${crop.y} · ${crop.width} × ${crop.height} px`;
-    else if (!appliedCrop()) node.textContent = 'Saved crop lies outside the plan and is not applied.';
-    else node.textContent = `Crop x ${crop.x}, y ${crop.y} · ${crop.width} × ${crop.height} px`;
+    else if (cropEdit || appliedCrop()) node.textContent = `Crop x ${crop.x}, y ${crop.y} · ${crop.width} × ${crop.height} ${units}`;
+    else node.textContent = 'Saved crop lies outside the plan and is not applied.';
   }
 
   // The output panel states how the sheet prints and warns, in bold, about

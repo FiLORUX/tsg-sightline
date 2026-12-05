@@ -790,6 +790,7 @@ try {
   assert.equal(await runs(), 2, 'both lines drawn in the editor');
   const { width: vw, height: vh } = vectorProject.content;
   await loadText(hall, withUnderlay({ crop: { x: 0, y: 0, width: Math.floor(vw), height: Math.floor(vh / 2) } }, vectorProject));
+  assert.equal(await hall.locator('#readout-crop').textContent(), `Crop x 0, y 0 · ${Math.floor(vw)} × ${Math.floor(vh / 2)} drawing units`, 'a DXF crop is stated in drawing units, not pixels');
   const vectorSvg = await download(hall, 'action-export-svg');
   const exported = vectorSvg.match(/<g id="layer-vector"[^>]*>(.*?)<\/g>/s)[1];
   assert.equal((exported.match(/d="([^"]*)"/)[1].match(/M/g) || []).length, 1, 'the line outside the crop is not in the export');
