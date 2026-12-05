@@ -256,6 +256,9 @@ try {
   assert.equal((await sheet(page)).ratio, '500', 'A3 fit prints at 1:500');
   assert.doesNotMatch(await download(page, 'action-export-svg'), /sheet-area-clip/, 'a sheet that fits is not cut');
 
+  // Beside Print / PDF, the one line a print shop needs about the ink.
+  assert.equal(await page.locator('#print-note').textContent(), 'RGB PDF: ask the print shop to print 0/0/0 as 100 % K.');
+  assert.ok(await page.locator('#print-note').isVisible(), 'print note shown');
   // Exports and the print page at the A-format's true size.
   await page.locator('#sheet-paper').selectOption('A1');
   const svg = await download(page, 'action-export-svg');
