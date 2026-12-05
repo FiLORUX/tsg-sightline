@@ -1199,14 +1199,21 @@
   // how a rigger reads a plan. The tail figure is the distance the counterweight
   // trolley sits behind the post: it sweeps its own circle every time the arm
   // swings, and it is the clearance most often forgotten on a floor plan.
+  // The rear arm does not telescope, so the tail is one figure per model. Where
+  // the manufacturer dimensions it, that figure is used: 2.55 m behind the post
+  // on the MovieBird 45 drawing, 2.4 m on the MovieBird 35 drawing, and a 2.8 m
+  // back length on the Servicevision Scorpio 45 sheet.
+  // https://moviebird.com/wp-content/uploads/2024/05/MB45specification.pdf
+  // https://moviebird.com/wp-content/uploads/2025/09/MB35Spec-1.pdf
+  // https://www.chapman-leonard.com/wp-content/uploads/2023/05/V2-SCORPIO_45_CATALOGOstype.pdf
   const ARM_PRESETS = [
     { id: 'custom', name: 'Custom',                    min: null, max: null,  base: null, tail: null },
-    { id: 'mb45',   name: 'MovieBird 45 (13.77 m)',    min: 2.43, max: 13.77, base: 1.60, tail: 2.38 },
-    { id: 'mb35',   name: 'MovieBird 35 (10.67 m)',    min: 2.43, max: 10.67, base: 1.60, tail: 2.38 },
+    { id: 'mb45',   name: 'MovieBird 45 (13.77 m)',    min: 2.43, max: 13.77, base: 1.60, tail: 2.55 },
+    { id: 'mb35',   name: 'MovieBird 35 (10.67 m)',    min: 2.43, max: 10.67, base: 1.60, tail: 2.40 },
     { id: 'mb30',   name: 'MovieBird 30 (9.14 m)',     min: 2.43, max: 9.14,  base: 1.60, tail: 2.38 },
     { id: 't30',    name: 'Technocrane 30 (9.14 m)',   min: 2.40, max: 9.14,  base: 1.60, tail: 2.40 },
     { id: 't50',    name: 'Technocrane 50 (15.24 m)',  min: 3.00, max: 15.24, base: 1.90, tail: 3.00 },
-    { id: 'sc45',   name: 'Scorpio 45 (13.72 m)',      min: 2.60, max: 13.72, base: 1.70, tail: 2.60 },
+    { id: 'sc45',   name: 'Scorpio 45 (13.72 m)',      min: 2.60, max: 13.72, base: 1.70, tail: 2.80 },
     { id: 'jjt',    name: 'Jimmy Jib Triangle (9.1 m)', min: 9.10, max: 9.10, base: 1.50, tail: 2.10 },
     { id: 'jib6',   name: 'Jib arm, fixed (6.0 m)',    min: 6.00, max: 6.00,  base: 1.40, tail: 1.60 }
   ];
