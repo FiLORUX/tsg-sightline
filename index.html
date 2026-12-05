@@ -1434,14 +1434,18 @@
 
   /* Sheet layout ----------------------------------------------------------
      The base drawing is the client's own sheet, with its own title block and
-     notes, and nothing of ours may be printed over it. The plot is therefore
-     laid out as a larger sheet: the drawing keeps its coordinates and its
-     scale, and the scale bar and the camera plan card sit in a strip of their
-     own beside it, the way a drawing office adds a title strip: a right-hand
-     column or a strip along the foot, whichever adds less paper. Every
-     dimension comes from the
-     same annotation unit as the type, on a 24-unit grid, so a studio and a
-     stadium produce the same sheet at different sizes. */
+     notes, and our sheet furniture (the scale bar and the camera plan card)
+     must not be printed over it. The plot is therefore laid out as a larger
+     sheet: the drawing keeps its coordinates and its scale, and the scale bar
+     and the card sit in a strip of their own beside it, the way a drawing
+     office adds a title strip: a right-hand column or a strip along the foot,
+     chosen by sheetLayout() below. Every dimension comes from the same
+     annotation unit as the type, on a 24-unit grid, so a studio and a stadium
+     produce the same sheet at different sizes.
+     The plan content itself (positions, coverage, envelopes) is still drawn
+     across the whole drawing. Coverage is clipped to the drawing's extent, not
+     to the client's border or title block, because where those lie on a
+     raster is not known to the application. */
 
   const SHEET_GRID = 24;
   const CARD_WIDTH = 490;
@@ -2619,7 +2623,10 @@
   // grip that slides along the boom axis only. The travel between the shortest
   // and the longest configured extension is marked with end stops, and while the
   // grip is held the extension is dimensioned from the post in the same style as
-  // a measured dimension, because that is the figure the crane crew is given.
+  // a measured dimension. Like every dimension on a plan it is the horizontal
+  // distance: for a boom entered with its spatial geometry the pivot-to-head
+  // length the crane crew is given is the inspector's boom length field, which
+  // follows the drag frame by frame.
   function telescopeTravel(camera) {
     const b = Grip.boom(camera);
     if (!isTelescopic(camera) || !b.valid || !(b.max - b.min > 0.01)) return null;
@@ -2672,8 +2679,8 @@
     layers.handles.appendChild(grip);
 
     if (drag.kind !== 'telescope' || drag.id !== camera.id) return;
-    // Live dimension from the post to the head, offset to one side of the arm
-    // so it never sits on top of the boom it measures.
+    // Live horizontal dimension from the post to the head, offset to one side
+    // of the arm so it never sits on top of the boom it measures.
     const ink = '#14181c', offset = 46 * A, a = along(0, offset), z = along(b.reach, offset);
     const dim = create('g', { 'pointer-events': 'none', 'data-live': 'telescope' });
     for (const [m, end] of [[0, a], [b.reach, z]]) {
