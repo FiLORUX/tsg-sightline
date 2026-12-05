@@ -27,6 +27,7 @@ jobs:
           node tools/test-build-live-project.mjs
           node tools/test-add-public-geometry.mjs
           node tools/check-spatial-embed.mjs
+          node tools/test-hershey-lettering.mjs
           node tools/test-works-logo.mjs
       - name: Install browser test dependency
         run: |

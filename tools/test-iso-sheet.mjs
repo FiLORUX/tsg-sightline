@@ -92,31 +92,31 @@ const sheet = (page) => page.evaluate(() => {
     key: box(document.querySelector('#layer-titleblock [data-sheet="key"]')),
     notes: box(document.querySelector('#layer-titleblock [data-sheet="notes"]')),
     // The notes' lettering alone, without the rule above the field.
-    notesText: [...document.querySelectorAll('#layer-titleblock [data-sheet="notes"] text')].map(box).reduce(union),
+    notesText: [...document.querySelectorAll('#layer-titleblock [data-sheet="notes"] [data-lettering]')].map(box).reduce(union),
     panel: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="panel"]'); return n && rect(n); })(),
     centring: [...layer.querySelectorAll('[data-sheet="centring"]')].map((n) => +n.getAttribute('stroke-width')),
     trims: layer.querySelectorAll('[data-sheet="trim"]').length,
-    size: layer.querySelector('[data-sheet="size"]')?.textContent,
+    size: layer.querySelector('[data-sheet="size"]')?.getAttribute('aria-label'),
     // Lowest baseline of the lettering in the bottom border.
-    footBaseline: Math.max(...['size', 'tool'].map((k) => +layer.querySelector(`[data-sheet="${k}"]`).getAttribute('y'))),
-    footTop: Math.min(...['size', 'tool'].map((k) => { const n = layer.querySelector(`[data-sheet="${k}"]`); const c = document.createElement('canvas').getContext('2d'); c.font = `500 100px ${n.getAttribute('font-family')}`; return +n.getAttribute('y') - +n.getAttribute('font-size') * c.measureText('H').actualBoundingBoxAscent / 100; })),
-    gridLabels: [...layer.querySelectorAll('[data-sheet="grid"] text')].map((n) => n.textContent),
-    // Capital height of the font the stack resolves to, measured as the page does.
-    gridHeight: +layer.querySelector('[data-sheet="grid"] text').getAttribute('font-size') * (() => {
-      const c = document.createElement('canvas').getContext('2d');
-      c.font = '500 100px ' + layer.querySelector('[data-sheet="grid"] text').getAttribute('font-family');
-      return c.measureText('H').actualBoundingBoxAscent / 100;
-    })(),
+    footBaseline: Math.max(...['size', 'tool'].map((k) => +layer.querySelector(`[data-sheet="${k}"]`).dataset.y)),
+    footTop: Math.min(...['size', 'tool'].map((k) => { const n = layer.querySelector(`[data-sheet="${k}"]`); return +n.dataset.y - +n.dataset.height; })),
+    footInk: ['size', 'tool'].map((k) => { const n = layer.querySelector(`[data-sheet="${k}"]`), b = n.getBBox(), w = +n.getAttribute('stroke-width'); return { x: b.x - w / 2, y: b.y - w / 2, w: b.width + w, h: b.height + w }; }),
+    gridInk: [...layer.querySelectorAll('[data-sheet="grid"] [data-lettering]')].map((n) => { const b = n.getBBox(), w = +n.getAttribute('stroke-width'); return { text: n.getAttribute('aria-label'), x: b.x - w / 2, y: b.y - w / 2, w: b.width + w, h: b.height + w }; }),
+    gridLabels: [...layer.querySelectorAll('[data-sheet="grid"] [data-lettering]')].map((n) => n.getAttribute('aria-label')),
+    gridHeight: +layer.querySelector('[data-sheet="grid"] [data-lettering]').dataset.height,
     nonScaling: furniture.some((n) => n.querySelector('[vector-effect]')),
+    // Sheet lettering is stroked centrelines, never text in a font: ISO 3098
+    // type B, a stroke a tenth of the capital height, round caps and joins.
+    fontText: furniture.reduce((sum, n) => sum + n.querySelectorAll('text').length, 0),
+    lettering: furniture.flatMap((n) => [...n.querySelectorAll('[data-lettering]')]).map((n) => ({
+      text: n.getAttribute('aria-label'), h: +n.dataset.height, w: +n.getAttribute('stroke-width'),
+      tag: n.tagName, cap: n.getAttribute('stroke-linecap'), join: n.getAttribute('stroke-linejoin'), fill: n.getAttribute('fill'), ink: n.getAttribute('stroke') })),
     transparent: furniture.some((n) => n.querySelector('[fill-opacity],[stroke-opacity],[opacity]')),
-    // Every line of title block lettering as inked (from the font's glyph
-    // bounds, not its line box), and every ruled line of the block.
-    blockInk: [...document.querySelectorAll('#layer-titleblock [data-sheet="block"] text')].map((n) => {
-      const c = document.createElement('canvas').getContext('2d');
-      c.font = `${n.getAttribute('font-weight')} 100px ${n.getAttribute('font-family')}`;
-      const m = c.measureText(n.textContent), k = +n.getAttribute('font-size') / 100, x = +n.getAttribute('x'), y = +n.getAttribute('y');
-      return { text: n.textContent, x: x - m.actualBoundingBoxLeft * k, w: (m.actualBoundingBoxLeft + m.actualBoundingBoxRight) * k,
-        y: y - m.actualBoundingBoxAscent * k, h: (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) * k, baseline: y };
+    // Every line of title block lettering as inked (the strokes' centreline
+    // bounds widened by half the stroke), and every ruled line of the block.
+    blockInk: [...document.querySelectorAll('#layer-titleblock [data-sheet="block"] [data-lettering]')].map((n) => {
+      const b = n.getBBox(), w = +n.getAttribute('stroke-width');
+      return { text: n.getAttribute('aria-label'), x: b.x - w / 2, y: b.y - w / 2, w: b.width + w, h: b.height + w, baseline: +n.dataset.y };
     }),
     blockRules: [...document.querySelectorAll('#layer-titleblock [data-sheet="block"] line')].map((n) => {
       const [x1, y1, x2, y2, w] = ['x1', 'y1', 'x2', 'y2', 'stroke-width'].map((a) => +n.getAttribute(a));
@@ -130,6 +130,8 @@ const sheet = (page) => page.evaluate(() => {
   };
 });
 const readout = (page) => page.locator('#readout-plot').textContent();
+// The text a layer letters, from the aria-label each stroked line carries.
+const lettered = (page, selector) => page.locator(selector).evaluate((n) => [...n.querySelectorAll('[data-lettering]')].map((t) => t.getAttribute('aria-label')).join('\n'));
 const pngInfo = (bytes) => {
   assert.equal(bytes.subarray(1, 4).toString('latin1'), 'PNG');
   const out = { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
@@ -206,6 +208,13 @@ try {
       assert.ok(c && v && v.y - c.baseline >= 1.5, `${paper} ${value} 1.5 mm under its caption`);
     }
     assert.ok(!s.nonScaling, paper + ' no non-scaling strokes in the furniture');
+    assert.equal(s.fontText, 0, paper + ' no text elements in the furniture');
+    assert.ok(s.lettering.length > 20, paper + ' furniture lettered');
+    for (const l of s.lettering) {
+      assert.ok([1.8, 2.5, 3.5, 5].includes(l.h), `${paper} "${l.text}" at an ISO 3098 height`);
+      near(l.w, l.h / 10, 1e-9, `${paper} "${l.text}" stroke a tenth of its height`);
+      assert.deepEqual([l.tag, l.cap, l.join, l.fill, l.ink], ['path', 'round', 'round', 'none', '#000000'], `${paper} "${l.text}" stroked in sheet ink`);
+    }
     assert.ok(!s.transparent, paper + ' no transparency in the furniture');
   }
   assert.ok(s.gridLabels.includes('24') && s.gridLabels.includes('R'), 'A0 grid runs to 24 and R');
@@ -252,8 +261,14 @@ try {
   const svg = await download(page, 'action-export-svg');
   assert.match(svg, /<svg[^>]* width="841mm"/); assert.match(svg, /<svg[^>]* height="594mm"/);
   assert.match(svg, /viewBox="0 0 841 594"/);
-  assert.match(svg, />1:200 · REF\. SPAN</, 'Scale field holds the ratio under its caption');
+  assert.match(svg, /aria-label="1:200 · REF\. SPAN"/, 'Scale field holds the ratio under its caption');
   assert.match(svg, /clip-path="url\(#drawing-clip\)"/, 'coverage clipped to the drawing');
+  assert.match(svg, /^<svg[^>]*><!-- Sheet lettering: Hershey Simplex Roman, after Dr\. A\. V\. Hershey, U\. S\. National Bureau of Standards \(NBS\)\. -->/, 'the file credits the lettering');
+  const furnitureText = await page.evaluate((text) => {
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+    return ['layer-sheet', 'layer-scalebar', 'layer-titleblock'].map((id) => doc.getElementById(id).querySelectorAll('text').length);
+  }, svg);
+  assert.deepEqual(furnitureText, [0, 0, 0], 'no text elements in the exported furniture');
   await page.locator('#sheet-paper').selectOption('A3');
   const png = pngInfo(await download(page, 'action-export-png', null));
   assert.deepEqual([png.width, png.height], [4961, 3508], 'PNG at 300 ppi of A3');
@@ -281,7 +296,7 @@ try {
   // of its row and never cuts one short.
   const crowd = Array.from({ length: 40 }, (_, i) => cam('m' + i, String(i + 1), 'tripodHeavy', 300 + (i % 10) * 180, 300 + Math.floor(i / 10) * 250, 90));
   await load(page, project({ background, cameras: [...crowd, ...cameras.slice(1).map((c, i) => ({ ...c, number: String(41 + i) }))] }));
-  const keyText = await page.locator('#layer-titleblock [data-sheet="key"]').evaluate((n) => [...n.querySelectorAll('text')].map((t) => t.textContent));
+  const keyText = await page.locator('#layer-titleblock [data-sheet="key"]').evaluate((n) => [...n.querySelectorAll('[data-lettering]')].map((t) => t.getAttribute('aria-label')));
   const listed = keyText.join(' ').split(/[^0-9]+/).filter(Boolean).map(Number).sort((a, b) => a - b);
   assert.deepEqual(listed, Array.from({ length: 44 }, (_, i) => i + 1), 'every camera number in the key');
   assert.ok(!keyText.some((t) => t.includes('…')), 'no key entry cut short');
@@ -296,8 +311,8 @@ try {
   s = await sheet(page);
   near(s.logoBox.h, 6, 1e-3, 'Thåst Works logo 6 mm high beside a client logo');
   assert.equal(await page.locator('#layer-titleblock [data-sheet="client-logo"]').count(), 1);
-  assert.match(await page.locator('#layer-titleblock').textContent(), /Responsible dept\./);
-  assert.doesNotMatch(await page.locator('#layer-titleblock').textContent(), /Legal owner/, 'no caption over the logo cell beside a client logo');
+  assert.match(await lettered(page, '#layer-titleblock'), /Responsible dept\./);
+  assert.doesNotMatch(await lettered(page, '#layer-titleblock'), /Legal owner/, 'no caption over the logo cell beside a client logo');
   await page.context().close();
 
   // A project saved with 1:250 opens, keeps its ratio, prints as Fit to paper.
@@ -317,8 +332,8 @@ try {
   // The title block is laid out the same at every window size and zoom: its
   // text is measured in the font's own units, not as hinted on screen. A
   // long title makes the step-down and the cut visible in the comparison.
-  const lettering = (page) => page.evaluate(() => [...document.querySelectorAll('#layer-titleblock text, #layer-scalebar text')]
-    .map((n) => [n.textContent, n.getAttribute('font-size'), n.getAttribute('x'), n.getAttribute('y')]));
+  const lettering = (page) => page.evaluate(() => [...document.querySelectorAll('#layer-titleblock [data-lettering], #layer-scalebar [data-lettering]')]
+    .map((n) => [n.getAttribute('aria-label'), n.dataset.height, n.getAttribute('d')]));
   const long = project({ meta: { production: 'Synthetic arena with a deliberately long production title for the block',
     venue: 'Synthetic venue', date: '2026-01-31', revision: 'T1 · a revision note longer than its field', author: 'Test' } });
   const wide = await open({ width: 1600, height: 1100 });
@@ -353,7 +368,7 @@ try {
   near(s.sheet.w, 210, 1e-3, 'A4 width'); near(s.sheet.h, 297, 1e-3, 'A4 height');
   assert.ok(inside(s.drawing, s.frame) && !intersects(s.drawing, s.block), 'draft drawing inside the frame and off the title block');
   for (const part of ['key', 'notes']) assert.ok(!intersects(s[part], s.drawing) && !intersects(s[part], s.block), 'draft ' + part + ' clear');
-  assert.match(await draft.locator('#layer-titleblock').textContent(), /DRAFT \/ NOT TO SCALE/);
+  assert.match(await lettered(draft, '#layer-titleblock'), /DRAFT \/ NOT TO SCALE/);
   await draft.context().close();
 
 
@@ -404,8 +419,8 @@ try {
     const attr = (n) => ({ x: +n.getAttribute('x'), y: +n.getAttribute('y'), w: +n.getAttribute('width'), h: +n.getAttribute('height') });
     const box = (n) => { if (!n) return null; const b = n.getBBox(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
     const v = attr(document.getElementById('paper-rect'));
-    const texts = (sel) => [...document.querySelectorAll(sel + ' text')].map((n) => n.textContent);
-    const scaleTexts = [...document.querySelectorAll('#layer-scalebar [data-sheet="scale"] text')];
+    const texts = (sel) => [...document.querySelectorAll(sel + ' [data-lettering]')].map((n) => n.getAttribute('aria-label'));
+    const scaleTexts = [...document.querySelectorAll('#layer-scalebar [data-sheet="scale"] [data-lettering]')];
     return {
       ratio: document.getElementById('layer-sheet').dataset.ratio,
       arrangement: document.getElementById('layer-sheet').dataset.arrangement,
@@ -416,7 +431,7 @@ try {
       outline: +document.querySelector('#layer-titleblock [data-sheet="panel-outline"]').getAttribute('stroke-width'),
       key: box(document.querySelector('#layer-titleblock [data-sheet="key"]')),
       scale: box(document.querySelector('#layer-scalebar [data-sheet="scale"]')),
-      scaleBaseline: scaleTexts.length ? +scaleTexts.at(-1).getAttribute('y') : null,
+      scaleBaseline: scaleTexts.length ? +scaleTexts.at(-1).dataset.y : null,
       graduation: [...document.querySelectorAll('#layer-sheet [data-sheet="graduation"] line')].flatMap((n) => [+n.getAttribute('x1'), +n.getAttribute('x2')]),
       notes: texts('#layer-titleblock [data-sheet="notes"]'),
       client: texts('#layer-titleblock [data-sheet="client"]'),
@@ -641,7 +656,11 @@ try {
   assert.equal(await positions(), placed, 'no position deleted while cropping');
   await hall.evaluate(() => document.getElementById('owner-dialog').showModal());
   await hall.keyboard.press('Escape');
-  assert.equal(await hall.evaluate(() => document.getElementById('owner-dialog').open), false, 'Esc closes the dialog');
+  // The browser closes a modal dialog on Esc through its close watcher and
+  // hands the focus back afterwards, not within the key press, so the test
+  // waits for both before pressing the next key.
+  await hall.waitForFunction(() => !document.getElementById('owner-dialog').open && !document.activeElement?.closest('dialog'), null, { timeout: 5000 })
+    .catch(() => assert.fail('Esc closes the dialog and returns the focus'));
   assert.equal(await hall.locator('#action-crop-plan').textContent(), 'Finish crop', 'Esc in a dialog leaves crop mode on');
   assert.equal(await hall.locator('#action-crop-plan').getAttribute('title'), null, 'no Crop plan tooltip while cropping');
   await hall.keyboard.press('Enter');
@@ -653,8 +672,8 @@ try {
   // a hanging indent; the notes field grows by a line pitch per line.
   const longNote = Array.from({ length: 20 }, (_, i) => 'EXAMPLE' + String(i).padStart(2, '0')).join(' ') + '.';
   assert.equal(longNote.length, 200);
-  const notesLines = () => hall.evaluate(() => [...document.querySelectorAll('#layer-titleblock [data-sheet="notes"] text')].map((n) => ({
-    text: n.textContent, x: +n.getAttribute('x'), y: +n.getAttribute('y'), size: n.getAttribute('font-size') })));
+  const notesLines = () => hall.evaluate(() => [...document.querySelectorAll('#layer-titleblock [data-sheet="notes"] [data-lettering]')].map((n) => ({
+    text: n.getAttribute('aria-label'), x: +n.dataset.x, y: +n.dataset.y, size: n.dataset.height })));
   const panelHeight = async () => (await assembly(hall)).panel.h;
   const shortPanel = await panelHeight();
   await hall.locator('#meta-notes').fill(longNote);

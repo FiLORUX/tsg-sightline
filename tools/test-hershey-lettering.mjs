@@ -1,0 +1,78 @@
+// Sheet lettering: the Hershey Simplex Roman data the application embeds is
+// the shipped asset byte for byte, the asset is the reviewed conversion, its
+// licence notice ships beside it, and the lettering functions measure and
+// draw deterministically with the drawing corrections described in
+// index.html. Runs without a browser.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+// SHA-256 of assets/hershey-romans.json and assets/HERSHEY-NOTICE.txt as
+// reviewed. A change to either file is a change to every printed sheet or to
+// the licence terms, so it has to be made here on purpose.
+const DATA_DIGEST = 'c315971e0d1631091d388dac5a287ab9761554ab743dd644adcd506e158128d7';
+const NOTICE_DIGEST = 'd7a32175a7143505fd1100f791e4ba52fc421a5d0892cfa843b82a8dec67a4ee';
+const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+const asset = readFileSync(new URL('../assets/hershey-romans.json', import.meta.url));
+const notice = readFileSync(new URL('../assets/HERSHEY-NOTICE.txt', import.meta.url));
+assert.equal(sha(asset), DATA_DIGEST, 'glyph data is the reviewed conversion');
+assert.equal(sha(notice), NOTICE_DIGEST, 'licence notice is the reviewed text');
+assert.match(notice.toString('utf8'), /originally created by Dr\.\s+A\. V\. Hershey/, 'notice carries the Hershey acknowledgement');
+assert.match(notice.toString('utf8'), /James Hurt\s+Cognition, Inc\./, 'notice carries the format acknowledgement');
+
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const region = html.match(/\/\/ #region hershey-romans\n([\s\S]*?)\n {2}\/\/ #endregion hershey-romans/);
+assert.ok(region, 'hershey-romans region present');
+const embedded = region[1].match(/\n {2}const HERSHEY_ROMANS = (.*);$/);
+assert.ok(embedded, 'HERSHEY_ROMANS constant present');
+assert.equal(embedded[1], asset.toString('utf8'), 'embedded data equals the asset byte for byte');
+assert.match(region[1], /National Bureau of Standards/, 'acknowledgement distributed with the embedded data');
+assert.match(region[1], /James Hurt, Cognition, Inc\./, 'format acknowledgement distributed with the embedded data');
+
+const font = JSON.parse(asset.toString('utf8'));
+assert.equal(Object.keys(font.glyphs).length, 106, '106 glyphs');
+assert.deepEqual([font.metrics.capHeight, font.metrics.xHeight, font.metrics.descender], [21, 14, 7]);
+
+// The lettering functions themselves, run as the page runs them.
+const start = html.indexOf('  // #region hershey-romans');
+const end = html.indexOf('  function textWidth(node)');
+assert.ok(start > 0 && end > start, 'lettering functions found');
+const context = { sheetMissing: [] };
+vm.runInNewContext(html.slice(start, end) + '\nthis.api = { HERSHEY_ROMANS, HERSHEY_FIXES, letterGlyph, measureText, letteringPath };', context);
+const { HERSHEY_ROMANS, HERSHEY_FIXES, letterGlyph, measureText, letteringPath } = context.api;
+// Values from the page's realm, compared as plain data.
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const near = (a, b, message) => assert.ok(Math.abs(a - b) < 1e-9, `${message}: ${a} vs ${b}`);
+const inkWidth = (glyph) => { const xs = glyph.strokes.flat().map(([x]) => x); return Math.max(...xs) - Math.min(...xs); };
+
+// Widths are the sum of advances, scaled from the 21-unit capital height.
+near(measureText('H', 2.1), 2.2, 'H advance at 2.1 mm');
+near(measureText('A1', 2.5), (18 + 20) / 21 * 2.5, 'size designation width');
+near(measureText('AB', 3.5), measureText('A', 3.5) + measureText('B', 3.5), 'widths add up');
+near(measureText('A B', 2.1), measureText('AB', 2.1) + 1.26, 'word space 6/10 of the capital height');
+// Drawing corrections.
+assert.equal(letterGlyph('-').advance, 16, 'hyphen narrower than the minus');
+assert.deepEqual(plain(letterGlyph('-').strokes), [[[4, -9], [12, -9]]], 'hyphen is a short stroke');
+assert.equal(letterGlyph('^').strokes.length, 1, 'caret is one stroke, not an arrow');
+assert.deepEqual(plain(letterGlyph("'").strokes), [[[5, -21], [5, -14]]], 'apostrophe is straight');
+assert.deepEqual(plain(letterGlyph('"').strokes), [[[4, -21], [4, -14]], [[12, -21], [12, -14]]], 'double quote is straight');
+assert.ok(inkWidth(letterGlyph('0')) < inkWidth(letterGlyph('O')) - 4, 'zero visibly narrower than capital O');
+assert.equal(letterGlyph('0').advance, font.glyphs['0'].advance, 'zero keeps the figure advance');
+assert.equal(letterGlyph('…').strokes.length, 3, 'ellipsis is three dots');
+for (const ch of ['-', '^', "'", '0', ' ', '…']) assert.ok(Object.hasOwn(HERSHEY_FIXES, ch), ch + ' corrected');
+// Typographic marks and accented letters fall back to their plain forms;
+// anything else is a question mark and is recorded for the output panel.
+assert.equal(letterGlyph('–'), letterGlyph('-'), 'en dash lettered as a hyphen');
+assert.equal(letterGlyph('’'), letterGlyph("'"), 'curly apostrophe lettered straight');
+assert.equal(letterGlyph('ü'), HERSHEY_ROMANS.glyphs.u, 'u with diaeresis lettered as u');
+assert.equal(letterGlyph('å'), HERSHEY_ROMANS.glyphs['å'], 'composed a with ring kept');
+assert.deepEqual(plain(context.sheetMissing), [], 'nothing recorded for known characters');
+assert.equal(letterGlyph('ø'), HERSHEY_ROMANS.glyphs['?'], 'unknown character lettered as a question mark');
+assert.deepEqual(plain(context.sheetMissing), ['ø'], 'unknown character recorded');
+// Paths: one subpath per stroke, on the baseline, deterministic.
+const d = letteringPath('L', 10, 20, 2.1);
+assert.equal(d, 'M10.4 17.9 L10.4 20 M10.4 20 L11.6 20', 'L drawn stroke by stroke at 0.1 mm per unit');
+assert.equal(letteringPath('R04 · 1:200', 5, 7, 2.5), letteringPath('R04 · 1:200', 5, 7, 2.5), 'same text, same path');
+console.log('Hershey lettering: data, notice, embedding, corrections and measurement passed');

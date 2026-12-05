@@ -1522,20 +1522,13 @@
   // ISO 3098-0 nominal lettering heights (capital height, mm) used on the sheet.
   const LETTERING = [1.8, 2.5, 3.5, 5];
   const SHEET_INK = '#000000';
-  const SHEET_FONT = 'ui-monospace, Menlo, Consolas, monospace';
   const SHEET = {
     filing: 20, border: 10, band: 5,
     frame: 0.7, thin: 0.35, fine: 0.25, graduation: 0.5,
     block: { w: 180, h: 45, owner: 70 },
     // The centring marks reach 10 mm inside the frame, so the drawing keeps
     // that clearance from it, and 5 mm from the title block and the panel.
-    clear: 10, gap: 5,
-    // Capital height over font size, the fallback when the resolved font
-    // cannot be measured: 0.7 is the middle of the stack's fonts (SF Mono,
-    // Menlo, Consolas, DejaVu Sans Mono lie between 0.64 and 0.73).
-    cap: 0.7,
-    // Advance width over font size, the fallback when text cannot be measured.
-    advance: 0.6
+    clear: 10, gap: 5
   };
   // The furniture panel: scale bar, mount key in two columns, then the
   // numbered notes, the client and the base drawing reference as captioned
@@ -1555,6 +1548,8 @@
   let plotExtent = null;
   // Title block fields whose content had to be cut to fit, for the readout.
   let sheetOverflow = [];
+  // Characters the sheet lettering had no glyph for, for the output panel.
+  let sheetMissing = [];
   // The crop being edited: its rectangle in whole content units and the
   // pointer gesture under way, or null outside crop mode.
   let cropEdit = null;
@@ -1722,13 +1717,13 @@
         : names.size === 1 ? cameraMountLabel(members[0]) : mount.familyLabel || mount.name;
       const numbers = [...new Set(members.map((c) => String(c.number)))];
       const joined = numbers.join(', ');
-      if (measureText(label, 600, 2.5) + 2 + measureText(joined, 500, 2.5) <= room) {
+      if (measureText(label, 2.5) + 2 + measureText(joined, 2.5) <= room) {
         return { id, members, label, lines: [joined], shared: true, h: PANEL.row };
       }
       const lines = [];
       for (const number of numbers) {
         const last = lines.length - 1, next = last >= 0 ? lines[last] + ', ' + number : number;
-        if (last >= 0 && measureText(next + ',', 500, 2.5) <= room) lines[last] = next;
+        if (last >= 0 && measureText(next + ',', 2.5) <= room) lines[last] = next;
         else { if (last >= 0) lines[last] += ','; lines.push(number); }
       }
       const ink = 2.5 + PANEL.line * lines.length;
@@ -1754,13 +1749,13 @@
   // own, one per line of Sheet notes, each verbatim.
   function sheetNotes() {
     const notes = [
-      { text: 'CAMERA PLACEMENT AND POSE REQUIRE REVIEW', weight: 600 },
-      { text: 'GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL', weight: 500 }
+      { text: 'CAMERA PLACEMENT AND POSE REQUIRE REVIEW' },
+      { text: 'GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL' }
     ];
     const revision = el('meta-revision').value.trim();
-    if (revisionCode(revision) !== revision) notes.push({ text: revision, weight: 500 });
+    if (revisionCode(revision) !== revision) notes.push({ text: revision });
     for (const line of el('meta-notes').value.split('\n')) {
-      if (line.trim()) notes.push({ text: line.trim(), weight: 500 });
+      if (line.trim()) notes.push({ text: line.trim() });
     }
     return notes;
   }
@@ -1771,12 +1766,12 @@
   // its number, so the numbers stand clear in a column of their own. A
   // single word wider than the panel breaks between characters.
   const NOTE_HEIGHT = 2.5;
-  function wrapNote(number, text, weight, width) {
-    const prefix = `${number}. `, indent = measureText(prefix, weight, NOTE_HEIGHT);
+  function wrapNote(number, text, width) {
+    const prefix = `${number}. `, indent = measureText(prefix, NOTE_HEIGHT);
     const lines = [];
     const fits = (line) => (lines.length
-      ? measureText(line, weight, NOTE_HEIGHT) <= width - indent
-      : measureText(prefix + line, weight, NOTE_HEIGHT) <= width);
+      ? measureText(line, NOTE_HEIGHT) <= width - indent
+      : measureText(prefix + line, NOTE_HEIGHT) <= width);
     let line = null;
     for (const word of text.split(' ')) {
       const candidate = line === null ? word : line + ' ' + word;
@@ -1800,7 +1795,7 @@
   // continuation lines included, and the field ends 1.7 mm under the last,
   // rounded up to half a row.
   function panelFields() {
-    const notes = sheetNotes().map((note, i) => ({ ...note, ...wrapNote(i + 1, note.text, note.weight, PANEL.w - 2.4) }));
+    const notes = sheetNotes().map((note, i) => ({ ...note, ...wrapNote(i + 1, note.text, PANEL.w - 2.4) }));
     const lines = notes.reduce((sum, note) => sum + note.lines.length, 0);
     const fields = [{ id: 'notes', caption: 'Notes', notes,
       h: Math.max(PANEL.field, Math.ceil((7.3 + PANEL.line * (lines - 1) + 1.7) / PANEL.step - 1e-9) * PANEL.step) }];
@@ -1833,8 +1828,8 @@
     const normalised = ideal / magnitude;
     const step = (normalised >= 5 ? 5 : normalised >= 2 ? 2 : 1) * magnitude;
     const unit = step * mmPerMetre, barLength = unit * majors;
-    const lead = Math.max(1.2, measureText(tidyFigure(step), 600, 2.5) / 2 + 1);
-    const width = lead + unit + barLength + measureText(tidyFigure(step * majors), 600, 2.5) / 2;
+    const lead = Math.max(1.2, measureText(tidyFigure(step), 2.5) / 2 + 1);
+    const width = lead + unit + barLength + measureText(tidyFigure(step * majors), 2.5) / 2;
     return { majors, step, unit, barLength, lead, width, height: 13.5 };
   }
 
@@ -3049,82 +3044,133 @@
     }));
   }
 
-  // Sheet lettering is measured on a canvas at a fixed 100 px, never on the
-  // rendered SVG. getComputedTextLength() measures with the font hinted at
-  // the on-screen size of a millimetre, so the same title measured 96 mm in
-  // a wide window and 80 mm in a narrow one; which text stepped down or was
-  // cut then depended on the editor's zoom, and the exports inherited it.
-  // The canvas resolves the same font stack the SVG text uses and returns
-  // its design widths, so the layout is the same at every zoom and in every
-  // output. The capital height comes from the same font, because ISO 3098
-  // heights are capital heights and the stack's fonts differ by up to 13 %.
-  const sheetMetrics = { context: undefined, cap: null, widths: new Map() };
+  // #region hershey-romans
+  // Hershey Simplex Roman stroke data: assets/hershey-romans.json byte for
+  // byte (tools/test-hershey-lettering.mjs checks it). Its licence notice is
+  // assets/HERSHEY-NOTICE.txt. Acknowledgements required with the data:
+  // - The Hershey Fonts were originally created by Dr. A. V. Hershey while
+  //   working at the U. S. National Bureau of Standards.
+  // - The format of the Font data in this distribution was originally created
+  //   by James Hurt, Cognition, Inc., 900 Technology Park Drive, Billerica,
+  //   MA 01821 (mit-eddie!ci-dandelion!hurt).
+  const HERSHEY_ROMANS = {"name":"Hershey Simplex Roman (romans)","source":"Hershey occidental data, USENET distribution (J. Hurt format); ASCII mapping romans.hmp","units":"Hershey raster units; y down (SVG), baseline y=0, x=0 at left side bearing","unitsPerEm":32,"metrics":{"capHeight":21,"xHeight":14,"ascender":21,"descender":7,"bodyTop":-25,"bodyBottom":7,"diacriticTop":-29,"baseline":0,"isoStrokeWidth":2.1},"glyphs":{" ":{"advance":16,"strokes":[],"hershey":699},"!":{"advance":10,"strokes":[[[5,-21],[5,-7]],[[5,-2],[4,-1],[5,0],[6,-1],[5,-2]]],"hershey":714},"\"":{"advance":16,"strokes":[[[4,-21],[4,-14]],[[12,-21],[12,-14]]],"hershey":717},"#":{"advance":21,"strokes":[[[11,-25],[4,7]],[[17,-25],[10,7]],[[4,-12],[18,-12]],[[3,-6],[17,-6]]],"hershey":733},"$":{"advance":20,"strokes":[[[8,-25],[8,4]],[[12,-25],[12,4]],[[17,-18],[15,-20],[12,-21],[8,-21],[5,-20],[3,-18],[3,-16],[4,-14],[5,-13],[7,-12],[13,-10],[15,-9],[16,-8],[17,-6],[17,-3],[15,-1],[12,0],[8,0],[5,-1],[3,-3]]],"hershey":719},"%":{"advance":24,"strokes":[[[21,-21],[3,0]],[[8,-21],[10,-19],[10,-17],[9,-15],[7,-14],[5,-14],[3,-16],[3,-18],[4,-20],[6,-21],[8,-21],[10,-20],[13,-19],[16,-19],[19,-20],[21,-21]],[[17,-7],[15,-6],[14,-4],[14,-2],[16,0],[18,0],[20,-1],[21,-3],[21,-5],[19,-7],[17,-7]]],"hershey":2271},"&":{"advance":26,"strokes":[[[23,-12],[23,-13],[22,-14],[21,-14],[20,-13],[19,-11],[17,-6],[15,-3],[13,-1],[11,0],[7,0],[5,-1],[4,-2],[3,-4],[3,-6],[4,-8],[5,-9],[12,-13],[13,-14],[14,-16],[14,-18],[13,-20],[11,-21],[9,-20],[8,-18],[8,-16],[9,-13],[11,-10],[16,-3],[18,-1],[20,0],[22,0],[23,-1],[23,-2]]],"hershey":734},"'":{"advance":10,"strokes":[[[5,-19],[4,-20],[5,-21],[6,-20],[6,-18],[5,-16],[4,-15]]],"hershey":731},"(":{"advance":14,"strokes":[[[11,-25],[9,-23],[7,-20],[5,-16],[4,-11],[4,-7],[5,-2],[7,2],[9,5],[11,7]]],"hershey":721},")":{"advance":14,"strokes":[[[3,-25],[5,-23],[7,-20],[9,-16],[10,-11],[10,-7],[9,-2],[7,2],[5,5],[3,7]]],"hershey":722},"*":{"advance":16,"strokes":[[[8,-21],[8,-9]],[[3,-18],[13,-12]],[[13,-18],[3,-12]]],"hershey":2219},"+":{"advance":26,"strokes":[[[13,-18],[13,0]],[[4,-9],[22,-9]]],"hershey":725},",":{"advance":10,"strokes":[[[6,-1],[5,0],[4,-1],[5,-2],[6,-1],[6,1],[5,3],[4,4]]],"hershey":711},"-":{"advance":26,"strokes":[[[4,-9],[22,-9]]],"hershey":724},".":{"advance":10,"strokes":[[[5,-2],[4,-1],[5,0],[6,-1],[5,-2]]],"hershey":710},"/":{"advance":22,"strokes":[[[20,-25],[2,7]]],"hershey":720},"0":{"advance":20,"strokes":[[[9,-21],[6,-20],[4,-17],[3,-12],[3,-9],[4,-4],[6,-1],[9,0],[11,0],[14,-1],[16,-4],[17,-9],[17,-12],[16,-17],[14,-20],[11,-21],[9,-21]]],"hershey":700},"1":{"advance":20,"strokes":[[[6,-17],[8,-18],[11,-21],[11,0]]],"hershey":701},"2":{"advance":20,"strokes":[[[4,-16],[4,-17],[5,-19],[6,-20],[8,-21],[12,-21],[14,-20],[15,-19],[16,-17],[16,-15],[15,-13],[13,-10],[3,0],[17,0]]],"hershey":702},"3":{"advance":20,"strokes":[[[5,-21],[16,-21],[10,-13],[13,-13],[15,-12],[16,-11],[17,-8],[17,-6],[16,-3],[14,-1],[11,0],[8,0],[5,-1],[4,-2],[3,-4]]],"hershey":703},"4":{"advance":20,"strokes":[[[13,-21],[3,-7],[18,-7]],[[13,-21],[13,0]]],"hershey":704},"5":{"advance":20,"strokes":[[[15,-21],[5,-21],[4,-12],[5,-13],[8,-14],[11,-14],[14,-13],[16,-11],[17,-8],[17,-6],[16,-3],[14,-1],[11,0],[8,0],[5,-1],[4,-2],[3,-4]]],"hershey":705},"6":{"advance":20,"strokes":[[[16,-18],[15,-20],[12,-21],[10,-21],[7,-20],[5,-17],[4,-12],[4,-7],[5,-3],[7,-1],[10,0],[11,0],[14,-1],[16,-3],[17,-6],[17,-7],[16,-10],[14,-12],[11,-13],[10,-13],[7,-12],[5,-10],[4,-7]]],"hershey":706},"7":{"advance":20,"strokes":[[[17,-21],[7,0]],[[3,-21],[17,-21]]],"hershey":707},"8":{"advance":20,"strokes":[[[8,-21],[5,-20],[4,-18],[4,-16],[5,-14],[7,-13],[11,-12],[14,-11],[16,-9],[17,-7],[17,-4],[16,-2],[15,-1],[12,0],[8,0],[5,-1],[4,-2],[3,-4],[3,-7],[4,-9],[6,-11],[9,-12],[13,-13],[15,-14],[16,-16],[16,-18],[15,-20],[12,-21],[8,-21]]],"hershey":708},"9":{"advance":20,"strokes":[[[16,-14],[15,-11],[13,-9],[10,-8],[9,-8],[6,-9],[4,-11],[3,-14],[3,-15],[4,-18],[6,-20],[9,-21],[10,-21],[13,-20],[15,-18],[16,-14],[16,-9],[15,-4],[13,-1],[10,0],[8,0],[5,-1],[4,-3]]],"hershey":709},":":{"advance":10,"strokes":[[[5,-14],[4,-13],[5,-12],[6,-13],[5,-14]],[[5,-2],[4,-1],[5,0],[6,-1],[5,-2]]],"hershey":712},";":{"advance":10,"strokes":[[[5,-14],[4,-13],[5,-12],[6,-13],[5,-14]],[[6,-1],[5,0],[4,-1],[5,-2],[6,-1],[6,1],[5,3],[4,4]]],"hershey":713},"<":{"advance":24,"strokes":[[[20,-18],[4,-9],[20,0]]],"hershey":2241},"=":{"advance":26,"strokes":[[[4,-12],[22,-12]],[[4,-6],[22,-6]]],"hershey":726},">":{"advance":24,"strokes":[[[4,-18],[20,-9],[4,0]]],"hershey":2242},"?":{"advance":18,"strokes":[[[3,-16],[3,-17],[4,-19],[5,-20],[7,-21],[11,-21],[13,-20],[14,-19],[15,-17],[15,-15],[14,-13],[13,-12],[9,-10],[9,-7]],[[9,-2],[8,-1],[9,0],[10,-1],[9,-2]]],"hershey":715},"@":{"advance":27,"strokes":[[[18,-13],[17,-15],[15,-16],[12,-16],[10,-15],[9,-14],[8,-11],[8,-8],[9,-6],[11,-5],[14,-5],[16,-6],[17,-8]],[[12,-16],[10,-14],[9,-11],[9,-8],[10,-6],[11,-5]],[[18,-16],[17,-8],[17,-6],[19,-5],[21,-5],[23,-7],[24,-10],[24,-12],[23,-15],[22,-17],[20,-19],[18,-20],[15,-21],[12,-21],[9,-20],[7,-19],[5,-17],[4,-15],[3,-12],[3,-9],[4,-6],[5,-4],[7,-2],[9,-1],[12,0],[15,0],[18,-1],[20,-2],[21,-3]],[[19,-16],[18,-8],[18,-6],[19,-5]]],"hershey":2273},"A":{"advance":18,"strokes":[[[9,-21],[1,0]],[[9,-21],[17,0]],[[4,-7],[14,-7]]],"hershey":501},"B":{"advance":21,"strokes":[[[4,-21],[4,0]],[[4,-21],[13,-21],[16,-20],[17,-19],[18,-17],[18,-15],[17,-13],[16,-12],[13,-11]],[[4,-11],[13,-11],[16,-10],[17,-9],[18,-7],[18,-4],[17,-2],[16,-1],[13,0],[4,0]]],"hershey":502},"C":{"advance":21,"strokes":[[[18,-16],[17,-18],[15,-20],[13,-21],[9,-21],[7,-20],[5,-18],[4,-16],[3,-13],[3,-8],[4,-5],[5,-3],[7,-1],[9,0],[13,0],[15,-1],[17,-3],[18,-5]]],"hershey":503},"D":{"advance":21,"strokes":[[[4,-21],[4,0]],[[4,-21],[11,-21],[14,-20],[16,-18],[17,-16],[18,-13],[18,-8],[17,-5],[16,-3],[14,-1],[11,0],[4,0]]],"hershey":504},"E":{"advance":19,"strokes":[[[4,-21],[4,0]],[[4,-21],[17,-21]],[[4,-11],[12,-11]],[[4,0],[17,0]]],"hershey":505},"F":{"advance":18,"strokes":[[[4,-21],[4,0]],[[4,-21],[17,-21]],[[4,-11],[12,-11]]],"hershey":506},"G":{"advance":21,"strokes":[[[18,-16],[17,-18],[15,-20],[13,-21],[9,-21],[7,-20],[5,-18],[4,-16],[3,-13],[3,-8],[4,-5],[5,-3],[7,-1],[9,0],[13,0],[15,-1],[17,-3],[18,-5],[18,-8]],[[13,-8],[18,-8]]],"hershey":507},"H":{"advance":22,"strokes":[[[4,-21],[4,0]],[[18,-21],[18,0]],[[4,-11],[18,-11]]],"hershey":508},"I":{"advance":8,"strokes":[[[4,-21],[4,0]]],"hershey":509},"J":{"advance":16,"strokes":[[[12,-21],[12,-5],[11,-2],[10,-1],[8,0],[6,0],[4,-1],[3,-2],[2,-5],[2,-7]]],"hershey":510},"K":{"advance":21,"strokes":[[[4,-21],[4,0]],[[18,-21],[4,-7]],[[9,-12],[18,0]]],"hershey":511},"L":{"advance":17,"strokes":[[[4,-21],[4,0]],[[4,0],[16,0]]],"hershey":512},"M":{"advance":24,"strokes":[[[4,-21],[4,0]],[[4,-21],[12,0]],[[20,-21],[12,0]],[[20,-21],[20,0]]],"hershey":513},"N":{"advance":22,"strokes":[[[4,-21],[4,0]],[[4,-21],[18,0]],[[18,-21],[18,0]]],"hershey":514},"O":{"advance":22,"strokes":[[[9,-21],[7,-20],[5,-18],[4,-16],[3,-13],[3,-8],[4,-5],[5,-3],[7,-1],[9,0],[13,0],[15,-1],[17,-3],[18,-5],[19,-8],[19,-13],[18,-16],[17,-18],[15,-20],[13,-21],[9,-21]]],"hershey":515},"P":{"advance":21,"strokes":[[[4,-21],[4,0]],[[4,-21],[13,-21],[16,-20],[17,-19],[18,-17],[18,-14],[17,-12],[16,-11],[13,-10],[4,-10]]],"hershey":516},"Q":{"advance":22,"strokes":[[[9,-21],[7,-20],[5,-18],[4,-16],[3,-13],[3,-8],[4,-5],[5,-3],[7,-1],[9,0],[13,0],[15,-1],[17,-3],[18,-5],[19,-8],[19,-13],[18,-16],[17,-18],[15,-20],[13,-21],[9,-21]],[[12,-4],[18,2]]],"hershey":517},"R":{"advance":21,"strokes":[[[4,-21],[4,0]],[[4,-21],[13,-21],[16,-20],[17,-19],[18,-17],[18,-15],[17,-13],[16,-12],[13,-11],[4,-11]],[[11,-11],[18,0]]],"hershey":518},"S":{"advance":20,"strokes":[[[17,-18],[15,-20],[12,-21],[8,-21],[5,-20],[3,-18],[3,-16],[4,-14],[5,-13],[7,-12],[13,-10],[15,-9],[16,-8],[17,-6],[17,-3],[15,-1],[12,0],[8,0],[5,-1],[3,-3]]],"hershey":519},"T":{"advance":16,"strokes":[[[8,-21],[8,0]],[[1,-21],[15,-21]]],"hershey":520},"U":{"advance":22,"strokes":[[[4,-21],[4,-6],[5,-3],[7,-1],[10,0],[12,0],[15,-1],[17,-3],[18,-6],[18,-21]]],"hershey":521},"V":{"advance":18,"strokes":[[[1,-21],[9,0]],[[17,-21],[9,0]]],"hershey":522},"W":{"advance":24,"strokes":[[[2,-21],[7,0]],[[12,-21],[7,0]],[[12,-21],[17,0]],[[22,-21],[17,0]]],"hershey":523},"X":{"advance":20,"strokes":[[[3,-21],[17,0]],[[17,-21],[3,0]]],"hershey":524},"Y":{"advance":18,"strokes":[[[1,-21],[9,-11],[9,0]],[[17,-21],[9,-11]]],"hershey":525},"Z":{"advance":20,"strokes":[[[17,-21],[3,0]],[[3,-21],[17,-21]],[[3,0],[17,0]]],"hershey":526},"[":{"advance":14,"strokes":[[[4,-25],[4,7]],[[5,-25],[5,7]],[[4,-25],[11,-25]],[[4,7],[11,7]]],"hershey":2223},"\\":{"advance":14,"strokes":[[[0,-21],[14,3]]],"hershey":804},"]":{"advance":14,"strokes":[[[9,-25],[9,7]],[[10,-25],[10,7]],[[3,-25],[10,-25]],[[3,7],[10,7]]],"hershey":2224},"^":{"advance":16,"strokes":[[[6,-15],[8,-18],[10,-15]],[[3,-12],[8,-17],[13,-12]],[[8,-17],[8,0]]],"hershey":2262},"_":{"advance":16,"strokes":[[[0,2],[16,2]]],"hershey":999},"`":{"advance":10,"strokes":[[[6,-21],[5,-20],[4,-18],[4,-16],[5,-15],[6,-16],[5,-17]]],"hershey":730},"a":{"advance":19,"strokes":[[[15,-14],[15,0]],[[15,-11],[13,-13],[11,-14],[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3]]],"hershey":601},"b":{"advance":19,"strokes":[[[4,-21],[4,0]],[[4,-11],[6,-13],[8,-14],[11,-14],[13,-13],[15,-11],[16,-8],[16,-6],[15,-3],[13,-1],[11,0],[8,0],[6,-1],[4,-3]]],"hershey":602},"c":{"advance":18,"strokes":[[[15,-11],[13,-13],[11,-14],[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3]]],"hershey":603},"d":{"advance":19,"strokes":[[[15,-21],[15,0]],[[15,-11],[13,-13],[11,-14],[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3]]],"hershey":604},"e":{"advance":18,"strokes":[[[3,-8],[15,-8],[15,-10],[14,-12],[13,-13],[11,-14],[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3]]],"hershey":605},"f":{"advance":12,"strokes":[[[10,-21],[8,-21],[6,-20],[5,-17],[5,0]],[[2,-14],[9,-14]]],"hershey":606},"g":{"advance":19,"strokes":[[[15,-14],[15,2],[14,5],[13,6],[11,7],[8,7],[6,6]],[[15,-11],[13,-13],[11,-14],[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3]]],"hershey":607},"h":{"advance":19,"strokes":[[[4,-21],[4,0]],[[4,-10],[7,-13],[9,-14],[12,-14],[14,-13],[15,-10],[15,0]]],"hershey":608},"i":{"advance":8,"strokes":[[[3,-21],[4,-20],[5,-21],[4,-22],[3,-21]],[[4,-14],[4,0]]],"hershey":609},"j":{"advance":10,"strokes":[[[5,-21],[6,-20],[7,-21],[6,-22],[5,-21]],[[6,-14],[6,3],[5,6],[3,7],[1,7]]],"hershey":610},"k":{"advance":17,"strokes":[[[4,-21],[4,0]],[[14,-14],[4,-4]],[[8,-8],[15,0]]],"hershey":611},"l":{"advance":8,"strokes":[[[4,-21],[4,0]]],"hershey":612},"m":{"advance":30,"strokes":[[[4,-14],[4,0]],[[4,-10],[7,-13],[9,-14],[12,-14],[14,-13],[15,-10],[15,0]],[[15,-10],[18,-13],[20,-14],[23,-14],[25,-13],[26,-10],[26,0]]],"hershey":613},"n":{"advance":19,"strokes":[[[4,-14],[4,0]],[[4,-10],[7,-13],[9,-14],[12,-14],[14,-13],[15,-10],[15,0]]],"hershey":614},"o":{"advance":19,"strokes":[[[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3],[16,-6],[16,-8],[15,-11],[13,-13],[11,-14],[8,-14]]],"hershey":615},"p":{"advance":19,"strokes":[[[4,-14],[4,7]],[[4,-11],[6,-13],[8,-14],[11,-14],[13,-13],[15,-11],[16,-8],[16,-6],[15,-3],[13,-1],[11,0],[8,0],[6,-1],[4,-3]]],"hershey":616},"q":{"advance":19,"strokes":[[[15,-14],[15,7]],[[15,-11],[13,-13],[11,-14],[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3]]],"hershey":617},"r":{"advance":13,"strokes":[[[4,-14],[4,0]],[[4,-8],[5,-11],[7,-13],[9,-14],[12,-14]]],"hershey":618},"s":{"advance":17,"strokes":[[[14,-11],[13,-13],[10,-14],[7,-14],[4,-13],[3,-11],[4,-9],[6,-8],[11,-7],[13,-6],[14,-4],[14,-3],[13,-1],[10,0],[7,0],[4,-1],[3,-3]]],"hershey":619},"t":{"advance":12,"strokes":[[[5,-21],[5,-4],[6,-1],[8,0],[10,0]],[[2,-14],[9,-14]]],"hershey":620},"u":{"advance":19,"strokes":[[[4,-14],[4,-4],[5,-1],[7,0],[10,0],[12,-1],[15,-4]],[[15,-14],[15,0]]],"hershey":621},"v":{"advance":16,"strokes":[[[2,-14],[8,0]],[[14,-14],[8,0]]],"hershey":622},"w":{"advance":22,"strokes":[[[3,-14],[7,0]],[[11,-14],[7,0]],[[11,-14],[15,0]],[[19,-14],[15,0]]],"hershey":623},"x":{"advance":17,"strokes":[[[3,-14],[14,0]],[[14,-14],[3,0]]],"hershey":624},"y":{"advance":16,"strokes":[[[2,-14],[8,0]],[[14,-14],[8,0],[6,4],[4,6],[2,7],[1,7]]],"hershey":625},"z":{"advance":17,"strokes":[[[14,-14],[3,0]],[[3,-14],[14,-14]],[[3,0],[14,0]]],"hershey":626},"{":{"advance":14,"strokes":[[[9,-25],[7,-24],[6,-23],[5,-21],[5,-19],[6,-17],[7,-16],[8,-14],[8,-12],[6,-10]],[[7,-24],[6,-22],[6,-20],[7,-18],[8,-17],[9,-15],[9,-13],[8,-11],[4,-9],[8,-7],[9,-5],[9,-3],[8,-1],[7,0],[6,2],[6,4],[7,6]],[[6,-8],[8,-6],[8,-4],[7,-2],[6,-1],[5,1],[5,3],[6,5],[7,6],[9,7]]],"hershey":2225},"|":{"advance":8,"strokes":[[[4,-25],[4,7]]],"hershey":723},"}":{"advance":14,"strokes":[[[5,-25],[7,-24],[8,-23],[9,-21],[9,-19],[8,-17],[7,-16],[6,-14],[6,-12],[8,-10]],[[7,-24],[8,-22],[8,-20],[7,-18],[6,-17],[5,-15],[5,-13],[6,-11],[10,-9],[6,-7],[5,-5],[5,-3],[6,-1],[7,0],[8,2],[8,4],[7,6]],[[8,-8],[6,-6],[6,-4],[7,-2],[8,-1],[9,1],[9,3],[8,5],[7,6],[5,7]]],"hershey":2226},"~":{"advance":24,"strokes":[[[3,-6],[3,-8],[4,-11],[6,-12],[8,-12],[10,-11],[14,-8],[16,-7],[18,-7],[20,-8],[21,-10]],[[3,-8],[4,-10],[6,-11],[8,-11],[10,-10],[14,-7],[16,-6],[18,-6],[20,-7],[21,-10],[21,-12]]],"hershey":2246},"·":{"advance":10,"strokes":[[[5,-10],[4,-9],[5,-8],[6,-9],[5,-10]]],"hershey":729},"°":{"advance":14,"strokes":[[[6,-21],[4,-20],[3,-18],[3,-16],[4,-14],[6,-13],[8,-13],[10,-14],[11,-16],[11,-18],[10,-20],[8,-21],[6,-21]]],"hershey":718},"×":{"advance":22,"strokes":[[[4,-16],[18,-2]],[[18,-16],[4,-2]]],"hershey":727},"å":{"advance":19,"strokes":[[[15,-14],[15,0]],[[15,-11],[13,-13],[11,-14],[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3]],[[8,-22],[7,-21],[7,-19],[8,-18],[10,-18],[11,-19],[11,-21],[10,-22],[8,-22]]],"hershey":601,"composed":true},"ä":{"advance":19,"strokes":[[[15,-14],[15,0]],[[15,-11],[13,-13],[11,-14],[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3]],[[6,-22],[5,-21],[6,-20],[7,-21],[6,-22]],[[12,-22],[11,-21],[12,-20],[13,-21],[12,-22]]],"hershey":601,"composed":true},"ö":{"advance":19,"strokes":[[[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3],[16,-6],[16,-8],[15,-11],[13,-13],[11,-14],[8,-14]],[[6,-22],[5,-21],[6,-20],[7,-21],[6,-22]],[[12,-22],[11,-21],[12,-20],[13,-21],[12,-22]]],"hershey":615,"composed":true},"é":{"advance":18,"strokes":[[[3,-8],[15,-8],[15,-10],[14,-12],[13,-13],[11,-14],[8,-14],[6,-13],[4,-11],[3,-8],[3,-6],[4,-3],[6,-1],[8,0],[11,0],[13,-1],[15,-3]],[[8,-18],[11,-22]]],"hershey":605,"composed":true},"Å":{"advance":18,"strokes":[[[9,-21],[1,0]],[[9,-21],[17,0]],[[4,-7],[14,-7]],[[8,-29],[7,-28],[7,-26],[8,-25],[10,-25],[11,-26],[11,-28],[10,-29],[8,-29]]],"hershey":501,"composed":true},"Ä":{"advance":18,"strokes":[[[9,-21],[1,0]],[[9,-21],[17,0]],[[4,-7],[14,-7]],[[6,-27],[5,-26],[6,-25],[7,-26],[6,-27]],[[12,-27],[11,-26],[12,-25],[13,-26],[12,-27]]],"hershey":501,"composed":true},"Ö":{"advance":22,"strokes":[[[9,-21],[7,-20],[5,-18],[4,-16],[3,-13],[3,-8],[4,-5],[5,-3],[7,-1],[9,0],[13,0],[15,-1],[17,-3],[18,-5],[19,-8],[19,-13],[18,-16],[17,-18],[15,-20],[13,-21],[9,-21]],[[8,-27],[7,-26],[8,-25],[9,-26],[8,-27]],[[14,-27],[13,-26],[14,-25],[15,-26],[14,-27]]],"hershey":515,"composed":true},"É":{"advance":19,"strokes":[[[4,-21],[4,0]],[[4,-21],[17,-21]],[[4,-11],[12,-11]],[[4,0],[17,0]],[[9,-25],[12,-29]]],"hershey":505,"composed":true}}};
+  // #endregion hershey-romans
 
-  function measureContext() {
-    if (sheetMetrics.context === undefined) {
-      try { sheetMetrics.context = document.createElement('canvas').getContext('2d'); } catch { sheetMetrics.context = null; }
-    }
-    return sheetMetrics.context;
+  // Sheet lettering is ISO 3098 type B in Hershey Simplex Roman: every
+  // character is drawn as stroked centrelines, never as text in a font. A
+  // font is resolved by the viewer, so the same SVG lettered in SF Mono on
+  // one machine, DejaVu Sans Mono on another and a substitute in a print
+  // shop's RIP, and every width the layout had measured was a guess about
+  // that font. Strokes are geometry: the editor, the SVG, the PNG and the
+  // PDF carry the same lines, and the layout measures them with the glyph
+  // advances, which are integers in the data and identical everywhere.
+  // The stroke is a tenth of the capital height (ISO 3098 type B), with
+  // round caps and joins like a pen. Letters are spaced by the Hershey
+  // advances: at 1.8 mm they leave about 0.5 mm between capitals, more than
+  // the 0.36 mm (2/10 h) of ISO 3098 spacing, and the extra air keeps small
+  // captions legible on a plotter, so the standard's tighter letter spacing
+  // is not applied. Between words the Hershey space (16 units, 0.76 h) left
+  // the words of a key label reading as separate items; the space is set
+  // to the ISO 3098 type B minimum word spacing, 6/10 h, instead.
+  const HERSHEY_CAP = HERSHEY_ROMANS.metrics.capHeight;
+
+  // Glyphs of the Hershey set that read wrongly on a drawing, redrawn in
+  // its own units. The hyphen is a short stroke (Hershey 724 is the
+  // mathematical minus, as wide as a plus); the caret is a caret (Hershey
+  // 2262 is an up arrow); the apostrophe is the straight typewriter mark
+  // (Hershey 731 is a curly closing quote); the ellipsis that ends a cut
+  // field is three of the full stop's dots; the space is the word spacing
+  // above. The digit zero keeps its
+  // Hershey outline at 80 % of its width about its own centre, inside the
+  // same advance, so it stands visibly narrower than the capital O (ink
+  // 11.2 against 16 units) and figures still line up in columns. Capital I
+  // and small l are one identical stroke in Hershey Simplex; the sheet's
+  // furniture is set mainly in capitals and figures, where that is
+  // acceptable, so they are left as drawn.
+  const HERSHEY_DOT = HERSHEY_ROMANS.glyphs['.'].strokes[0];
+  const HERSHEY_FIXES = Object.freeze({
+    ' ': { advance: 0.6 * HERSHEY_ROMANS.metrics.capHeight, strokes: [] },
+    '-': { advance: 16, strokes: [[[4, -9], [12, -9]]] },
+    '^': { advance: 16, strokes: [[[3, -15], [8, -21], [13, -15]]] },
+    "'": { advance: 10, strokes: [[[5, -21], [5, -14]]] },
+    '\u2026': { advance: 20, strokes: [-1, 5, 11].map((dx) => HERSHEY_DOT.map(([x, y]) => [x + dx, y])) },
+    '0': { advance: 20, strokes: HERSHEY_ROMANS.glyphs['0'].strokes.map((s) => s.map(([x, y]) => [10 + (x - 10) * 0.8, y])) }
+  });
+  // Typographic forms an operator may paste, lettered with the plain mark
+  // a drawing uses.
+  const LETTER_ALIASES = Object.freeze({
+    '\u00a0': ' ', '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '-', '\u2014': '-', '\u2212': '-',
+    '\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"', '\u2022': '\u00b7', '\u2219': '\u00b7'
+  });
+
+  // The glyph a character is lettered with: a corrected glyph, the Hershey
+  // glyph, the plain form of a typographic mark, the letter without its
+  // accent (ü as u) or, for anything else, a question mark, which the
+  // output panel then names, because a character dropped without a word
+  // would misstate the sheet.
+  function letterGlyph(ch) {
+    const plain = LETTER_ALIASES[ch] ?? ch;
+    if (Object.hasOwn(HERSHEY_FIXES, plain)) return HERSHEY_FIXES[plain];
+    if (Object.hasOwn(HERSHEY_ROMANS.glyphs, plain)) return HERSHEY_ROMANS.glyphs[plain];
+    const bare = plain.normalize('NFD').replace(/\p{M}+/gu, '');
+    if (bare.length === 1 && Object.hasOwn(HERSHEY_ROMANS.glyphs, bare)) return HERSHEY_ROMANS.glyphs[bare];
+    if (!sheetMissing.includes(ch)) sheetMissing.push(ch);
+    return HERSHEY_ROMANS.glyphs['?'];
   }
 
-  // Capital height over font size of the font the stack resolves to here.
-  function sheetCap() {
-    if (sheetMetrics.cap !== null) return sheetMetrics.cap;
-    const context = measureContext();
-    let cap = SHEET.cap;
-    if (context) {
-      context.font = `500 100px ${SHEET_FONT}`;
-      const measured = context.measureText('H').actualBoundingBoxAscent / 100;
-      // Outside this range the measurement is not a capital height.
-      if (measured > 0.5 && measured < 0.9) cap = measured;
-    }
-    sheetMetrics.cap = cap;
-    return cap;
+  // Width in millimetres of text at an ISO 3098 lettering height: the sum
+  // of the advances, so the same text measures the same in every browser.
+  function measureText(text, height) {
+    let units = 0;
+    for (const ch of text) units += letterGlyph(ch).advance;
+    return units * height / HERSHEY_CAP;
   }
 
-  // Advance width of text set at a font size, in the same units.
-  function advanceWidth(text, weight, size) {
-    const context = measureContext();
-    if (!context) return text.length * SHEET.advance * size;
-    const key = weight + '|' + text;
-    let width = sheetMetrics.widths.get(key);
-    if (width === undefined) {
-      context.font = `${weight} 100px ${SHEET_FONT}`;
-      width = context.measureText(text).width / 100;
-      sheetMetrics.widths.set(key, width);
+  // The centrelines of text set on a baseline, as one path's data.
+  function letteringPath(text, x, y, height) {
+    const k = height / HERSHEY_CAP, at = (v) => Number(v.toFixed(3));
+    const parts = [];
+    let pen = x;
+    for (const ch of text) {
+      const glyph = letterGlyph(ch);
+      for (const stroke of glyph.strokes) {
+        parts.push('M' + stroke.map(([px, py]) => `${at(pen + px * k)} ${at(y + py * k)}`).join(' L'));
+      }
+      pen += glyph.advance * k;
     }
-    return width * size;
-  }
-
-  // Width in millimetres of text at an ISO 3098 lettering height.
-  function measureText(text, weight, height) {
-    return advanceWidth(text, weight, height / sheetCap());
+    return parts.join(' ');
   }
 
   function textWidth(node) {
-    return advanceWidth(node.textContent, node.getAttribute('font-weight') || 500, Number(node.getAttribute('font-size')));
+    return Number(node.dataset.width);
   }
 
-  // Lettering at an ISO 3098 height. Given a width, the text steps down the
-  // nominal heights until it fits, never below `min`. Text that still does not
-  // fit is cut with an ellipsis and its field is named in the output panel,
-  // because type running over a ruled line is worse than type cut short.
-  function sheetText(parent, text, x, y, height, { anchor = 'start', weight = 500, width = Infinity, min = 1.8, field = null, place = 'block' } = {}) {
-    const node = parent.appendChild(create('text', {
-      x, y, fill: SHEET_INK, 'font-family': SHEET_FONT, 'font-weight': weight, 'text-anchor': anchor
-    }));
-    node.textContent = text;
+  // Lettering at an ISO 3098 height, as one stroked path that carries its
+  // text in aria-label for assistive technology and for anyone inspecting
+  // the file. Given a width, the text steps down the nominal heights until
+  // it fits, never below `min`. Text that still does not fit is cut with an
+  // ellipsis and its field is named in the output panel, because lettering
+  // running over a ruled line is worse than lettering cut short.
+  function sheetText(parent, text, x, y, height, { anchor = 'start', width = Infinity, min = 1.8, field = null, place = 'block' } = {}) {
     const steps = LETTERING.filter((h) => h <= height && h >= min).reverse();
-    for (const h of steps.length ? steps : [height]) {
-      node.setAttribute('font-size', h / sheetCap());
-      if (textWidth(node) <= width) return node;
+    let h = steps.length ? steps[0] : height, shown = text;
+    for (const step of steps.length ? steps : [height]) {
+      h = step;
+      if (measureText(text, h) <= width) break;
     }
-    let cut = text;
-    while (cut.length > 1 && textWidth(node) > width) {
-      cut = cut.slice(0, -1);
-      node.textContent = cut.trimEnd() + '…';
+    if (measureText(shown, h) > width) {
+      let cut = text;
+      while (cut.length > 1 && measureText(cut.trimEnd() + '\u2026', h) > width) cut = cut.slice(0, -1);
+      shown = cut.trimEnd() + '\u2026';
+      if (field && !sheetOverflow.some((o) => o.field === field)) sheetOverflow.push({ field, place });
     }
-    if (field && !sheetOverflow.some((o) => o.field === field)) sheetOverflow.push({ field, place });
+    const w = measureText(shown, h);
+    const start = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
+    const node = parent.appendChild(create('path', {
+      d: letteringPath(shown, start, y, h), fill: 'none', stroke: SHEET_INK, 'stroke-width': Number((h / 10).toFixed(3)),
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', role: 'img', 'aria-label': shown,
+      'data-lettering': '', 'data-height': h, 'data-width': Number(w.toFixed(4)), 'data-x': x, 'data-y': y, 'data-anchor': anchor
+    }));
     return node;
   }
 
@@ -3228,10 +3274,10 @@
     // trimmed edge: a roll plotter's trim is often 1 to 2 mm out, and at
     // 1.5 mm the lettering could be cut away with the margin.
     const foot = H - 2.5;
-    const size = sheetText(g, layout.paper, right - 2, foot, 2.5, { anchor: 'end', weight: 600 });
+    const size = sheetText(g, layout.paper, right - 2, foot, 2.5, { anchor: 'end' });
     size.setAttribute('data-sheet', 'size');
     const toolEnd = right - 2 - textWidth(size) - 5;
-    const tool = sheetText(g, 'TSG SIGHTLINE', toolEnd, foot, 1.8, { anchor: 'end', weight: 600 });
+    const tool = sheetText(g, 'TSG SIGHTLINE', toolEnd, foot, 1.8, { anchor: 'end' });
     tool.setAttribute('data-sheet', 'tool');
     const k = 2.4 / 44, mark = markGlyph(SHEET_INK, true);
     mark.setAttribute('transform', `translate(${toolEnd - textWidth(tool) - 1.2 - 55 * k} ${foot - 54 * k}) scale(${k})`);
@@ -3261,16 +3307,17 @@
     for (let i = 0; i < majors; i += 1) segment(zero + unit * i, unit, i % 2 === 1);
     sheetRect(group, { x: zero - unit, y: top, w: unit + barLength, h: height }, SHEET.thin);
 
-    sheetText(group, tidy(step), zero - unit, p.y + 3, 2.5, { anchor: 'middle', weight: 600 });
-    for (let i = 0; i <= majors; i += 1) sheetText(group, tidy(step * i), zero + unit * i, p.y + 3, 2.5, { anchor: 'middle', weight: 600 });
+    sheetText(group, tidy(step), zero - unit, p.y + 3, 2.5, { anchor: 'middle' });
+    for (let i = 0; i <= majors; i += 1) sheetText(group, tidy(step * i), zero + unit * i, p.y + 3, 2.5, { anchor: 'middle' });
     // The stated ratio is the one the sheet prints at, not the one the source
     // plot was made at, because that is the ratio a rule will be laid against.
-    sheetText(group, `METRES   1:${layout.ratio}`, zero + (barLength - unit) / 2, p.y + 11, 2.5, { anchor: 'middle', weight: 600 });
+    sheetText(group, `METRES   1:${layout.ratio}`, zero + (barLength - unit) / 2, p.y + 11, 2.5, { anchor: 'middle' });
   }
 
   function renderTitleBlock() {
     const layout = sheetLayout();
     sheetOverflow = [];
+    sheetMissing = [];
     const g = prepareSheetLayer(layers.titleblock, layout);
     renderBlock(g, layout);
     renderPanel(g, layout);
@@ -3299,7 +3346,7 @@
     // 7.6 mm for the 3.5 mm identification number, digits and capitals only.
     const field = (x, y, w, text, value, height = 2.5) => {
       caption(x, y, w, text);
-      if (value) sheetText(block, value, b.x + x + 1.2, b.y + y + (height > 2.5 ? 7.6 : 7.3), height, { weight: 600, width: w - 2.4, field: text });
+      if (value) sheetText(block, value, b.x + x + 1.2, b.y + y + (height > 2.5 ? 7.6 : 7.3), height, { width: w - 2.4, field: text });
     };
     const trusted = layout.trusted, verified = state.scaleEvidence?.status === 'verified';
     field(owner, 0, 55, 'Created by', el('meta-author').value.trim());
@@ -3310,10 +3357,10 @@
     field(125, 9, 55, 'Scale', trusted ? `1:${layout.ratio} · ${verified ? 'REF. SPAN' : 'USER CONF.'}` : 'DRAFT / NOT TO SCALE');
     caption(owner, 18, 110, 'Title, Supplementary title');
     const title = sheetText(block, el('meta-production').value.trim() || 'Production', b.x + owner + 1.2, b.y + 28.2, 5,
-      { weight: 700, width: 107.6, field: 'Title' });
+      { width: 107.6, field: 'Title' });
     // The supplementary title stays one nominal height below the title, so a
     // long title that had to step down still leads the field.
-    const titleHeight = Number(title.getAttribute('font-size')) * sheetCap();
+    const titleHeight = Number(title.dataset.height);
     const below = LETTERING.filter((h) => h < titleHeight - 1e-6).at(-1) || LETTERING[0];
     sheetText(block, el('meta-venue').value.trim() || 'Venue', b.x + owner + 1.2, b.y + 33.8, Math.min(3.5, below),
       { width: 107.6, field: 'Supplementary title' });
@@ -3377,9 +3424,9 @@
         if (entry.shared) {
           const numbers = sheetText(key, entry.lines[0], right, first, 2.5, { anchor: 'end' });
           sheetText(key, entry.label, x + left, first, 2.5,
-            { weight: 600, width: right - textWidth(numbers) - 2 - (x + left), field: 'Mount key', place: 'panel' });
+            { width: right - textWidth(numbers) - 2 - (x + left), field: 'Mount key', place: 'panel' });
         } else {
-          sheetText(key, entry.label, x + left, first, 2.5, { weight: 600, width: right - (x + left), field: 'Mount key', place: 'panel' });
+          sheetText(key, entry.label, x + left, first, 2.5, { width: right - (x + left), field: 'Mount key', place: 'panel' });
           entry.lines.forEach((line, n) => sheetText(key, line, right, first + PANEL.line * (n + 1), 2.5, { anchor: 'end' }));
         }
       });
@@ -3393,10 +3440,10 @@
         let line = 0;
         for (const note of field.notes) {
           note.lines.forEach((text, i) => sheetText(group, text, p.x + 1.2 + (i ? note.indent : 0), y + 7.3 + PANEL.line * line++,
-            NOTE_HEIGHT, { weight: note.weight, min: NOTE_HEIGHT }));
+            NOTE_HEIGHT, { min: NOTE_HEIGHT }));
         }
       } else {
-        sheetText(group, field.value, p.x + 1.2, y + 7.3, 2.5, { weight: 600, width: p.w - 2.4, field: field.caption, place: 'panel' });
+        sheetText(group, field.value, p.x + 1.2, y + 7.3, 2.5, { width: p.w - 2.4, field: field.caption, place: 'panel' });
       }
       y += field.h;
     }
@@ -3547,6 +3594,9 @@
     }
     for (const { field, place } of sheetOverflow) {
       warnings.push(`${field} does not fit ${place === 'panel' ? 'the sheet panel' : 'its title block field'} at 1.8 mm lettering and is cut short on the sheet.`);
+    }
+    if (sheetMissing.length) {
+      warnings.push(`Sheet lettering has no glyph for ${sheetMissing.map((ch) => `"${ch}"`).join(', ')}; each is drawn as a question mark.`);
     }
     for (const text of warnings) {
       node.appendChild(document.createElement('br'));
@@ -5601,6 +5651,8 @@
       if (node) node.remove();
     }
     for (const node of clone.querySelectorAll('[data-role]')) node.removeAttribute('style');
+    // The lettering's origin travels with the file, as the data's licence asks.
+    clone.insertBefore(document.createComment(' Sheet lettering: Hershey Simplex Roman, after Dr. A. V. Hershey, U. S. National Bureau of Standards (NBS). '), clone.firstChild);
     return new XMLSerializer().serializeToString(clone);
   }
 

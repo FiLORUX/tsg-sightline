@@ -1,0 +1,51 @@
+Hershey Simplex Roman stroke data (romans.json)
+================================================
+
+romans.json is converted from the Hershey Fonts as distributed via the
+Usenet (comp.sources.unix, 1986). That distribution carries the following
+use restriction, reproduced verbatim:
+
+	This distribution of the Hershey Fonts may be used by anyone for
+	any purpose, commercial or otherwise, providing that:
+		1. The following acknowledgements must be distributed with
+			the font data:
+			- The Hershey Fonts were originally created by Dr.
+				A. V. Hershey while working at the U. S.
+				National Bureau of Standards.
+			- The format of the Font data in this distribution
+				was originally created by
+					James Hurt
+					Cognition, Inc.
+					900 Technology Park Drive
+					Billerica, MA 01821
+					(mit-eddie!ci-dandelion!hurt)
+		2. The font data in this distribution may be converted into
+			any other format *EXCEPT* the format distributed by
+			the U.S. NTIS (which organization holds the rights
+			to the distribution and use of the font data in that
+			particular format). Not that anybody would really
+			*want* to use their format... each point is described
+			in eight bytes as "xxx yyy:", where xxx and yyy are
+			the coordinate values as ASCII numbers.
+
+Acknowledgements required by the above:
+
+- The Hershey Fonts were originally created by Dr. A. V. Hershey while
+  working at the U. S. National Bureau of Standards.
+- The format of the Font data in this distribution was originally created
+  by James Hurt, Cognition, Inc., 900 Technology Park Drive, Billerica,
+  MA 01821 (mit-eddie!ci-dandelion!hurt).
+
+Sources used for this conversion:
+
+- Glyph data: https://paulbourke.net/dataformats/hershey/hershey.zip
+  (the Usenet occidental set in James Hurt's format)
+- ASCII mapping: https://paulbourke.net/dataformats/hershey/romans.hmp
+- Cross-checked against rowmans.jhf and the original Usenet notice
+  (hershey.txt) in https://github.com/kamalmostafa/hershey-fonts
+
+The data has been converted to JSON with the y axis pointing down and the
+baseline at y = 0. The accented letters (A/a with ring, A/a and O/o with
+diaeresis, E/e with acute) are composed for this file from Hershey
+primitives (glyphs 710 and 1218) and a single acute stroke; they are not
+part of the original simplex repertory.

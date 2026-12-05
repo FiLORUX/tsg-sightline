@@ -42,6 +42,9 @@ before anyone unloads a truck.
   and the public view carry only the cropped part. The panel below the mount key
   holds the numbered notes and, when filled in, the client and a reference to the
   base drawing.
+  All sheet lettering is ISO 3098 type B drawn as single strokes of Hershey
+  Simplex Roman, never text in a font, so an exported SVG letters the same in
+  every program and nothing depends on the fonts a print shop has installed.
 - **CAD plans read directly.** A DXF straight from AutoCAD, BricsCAD or
   Vectorworks loads as vector linework with its scale taken from the file, so
   the drawing plots sharply; declared or inferred units need confirmation before dimensioned export. Layers
@@ -169,6 +172,7 @@ node tools/test-spatial.mjs
 node tools/test-chain.mjs
 node tools/test-equipment.mjs
 node tools/check-spatial-embed.mjs
+node tools/test-hershey-lettering.mjs
 ```
 
 The rest of the tool is exercised in a browser. There is no build step to break.
@@ -181,3 +185,21 @@ transpilation, no framework. Comments explain why rather than what.
 ## Licence
 
 MIT. See `LICENSE`.
+
+### Hershey Fonts
+
+The sheet lettering uses Hershey Simplex Roman stroke data, converted to
+`assets/hershey-romans.json` and embedded in `index.html`. Its use
+restriction is reproduced in `assets/HERSHEY-NOTICE.txt`, which ships with
+the data. As that notice requires:
+
+- The Hershey Fonts were originally created by Dr. A. V. Hershey while
+  working at the U. S. National Bureau of Standards.
+- The format of the Font data in this distribution was originally created
+  by James Hurt, Cognition, Inc., 900 Technology Park Drive, Billerica,
+  MA 01821 (mit-eddie!ci-dandelion!hurt).
+
+The hyphen, caret, apostrophe, ellipsis and word space are redrawn for
+drawings, the zero is narrowed to 80 % about its centre so it stands apart
+from the capital O, and Å, å, Ä, ä, Ö, ö, É and é are composed from Hershey
+primitives; `index.html` describes each change.
