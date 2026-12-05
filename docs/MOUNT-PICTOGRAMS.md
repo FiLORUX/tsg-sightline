@@ -32,7 +32,7 @@ The steering ring and three rounded wheel housings identify the HP 419 I in the 
 ## Reading the symbols
 
 - Version 03 uses 64 × 48 filled elevation silhouettes, negative-space counters, shared payload geometry, complete labels and a high-contrast monochrome selected state. The editable registry is `assets/rig-pictograms-03.json`; the single-file app embeds the same registry.
-- The plan and its legend use oriented plan-view schematic glyphs. Neutral linework improves contrast on CAD and in monochrome output. Camera numbers, RF and alternate-position state remain annotations; metric footprint and optical frustum remain independent.
+- The plan uses oriented plan-view glyphs; the sheet's mount key uses the v03 pictograms. Neutral linework improves contrast on CAD and in monochrome output. Camera numbers, RF and alternate-position state remain annotations; metric footprint and optical frustum remain independent.
 - A wheeled tripod dolly is not a pulley. The stable mount IDs and all project coordinates, camera profiles, scale, optical calculations and share formats remain unchanged.
 
 The palette has one **Pedestal** template and one Jimmy Jib Triangle template. The pedestal symbol depicts the Vinten HP 419 I, the default model under **Support system**. The jib silhouette shows the stayed Extreme configuration. The generic telescopic crane serves all telescopic boom presets. Pedestal, Jimmy Jib Triangle, the telescopic crane and Steadicam use a separately drawn optical-size variant in the camera list.

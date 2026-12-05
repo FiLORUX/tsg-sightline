@@ -1543,7 +1543,10 @@
   // pitch, so beside the block the panel's ruled lines keep to its grid. A
   // row that must wrap its camera numbers, and a notes field longer than
   // one note, grows in steps of half a row (lines 4 mm apart).
-  const PANEL = { w: 180, scale: 12, row: 9, step: 4.5, line: 4, field: 9, gap: 5 };
+  // Each key entry leads with its rig's approved pictogram, 8 by 6 mm (the
+  // registry's 64 by 48 view box), 1.5 mm in from the cell's rule and 1.5 mm
+  // before its label. Drawing and measuring use the same figures.
+  const PANEL = { w: 180, scale: 12, row: 9, step: 4.5, line: 4, field: 9, gap: 5, icon: { inset: 1.5, w: 8, h: 6, gap: 1.5 } };
 
   // The plan's own extent beyond the drawing (badges, symbols, dimensions),
   // in drawing units, measured after each render so the fit can include it.
@@ -1605,23 +1608,37 @@
     return { x, y, w: Math.max(v.x + v.w, e.x + e.w) - x, h: Math.max(v.y + v.h, e.y + e.h) - y };
   }
 
+  // The key groups positions by the pictogram the camera list shows for
+  // them: by mount, except that a grip system with a pictogram of its own (a
+  // motorised gimbal, a robotic dolly, a cable camera, a vertical lift) is a
+  // group of its own under the registry's label. Groups follow the
+  // registry's order, which lists the mounts in the palette's order.
+  function keyGroup(camera) {
+    const id = pictogramId(camera);
+    return Object.hasOwn(MOUNT_PICTOGRAMS, id) ? id : mountById(camera.mount).id;
+  }
+
   // The mount key's content and row heights, before anything is drawn, so
-  // the sheet can reserve its height. Each mount has its label and the list
+  // the sheet can reserve its height. Each group has its label and the list
   // of its camera numbers. They share a line where both fit at 2.5 mm;
   // otherwise the label keeps the first line and the numbers wrap onto as
   // many lines below it as they need. Camera numbers are never cut short: a
   // key that drops a number misstates the plan.
   function keyLayout() {
-    const used = MOUNTS.filter((mount) => state.cameras.some((camera) => camera.mount === mount.id));
-    const half = PANEL.w / 2, room = half - 7 - 1.5;
-    const entries = used.map((mount) => {
-      const members = state.cameras.filter((camera) => camera.mount === mount.id);
+    const order = Object.keys(MOUNT_PICTOGRAMS);
+    const used = [...new Set(state.cameras.map(keyGroup))].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    const { inset, w, gap } = PANEL.icon;
+    const half = PANEL.w / 2, room = half - (inset + w + gap) - 1.5;
+    const entries = used.map((id) => {
+      const members = state.cameras.filter((camera) => keyGroup(camera) === id);
+      const mount = MOUNTS.find((item) => item.id === id);
       const names = new Set(members.map((camera) => cameraMountLabel(camera)));
-      const label = names.size === 1 ? cameraMountLabel(members[0]) : mount.familyLabel || mount.name;
+      const label = !mount ? MOUNT_PICTOGRAMS[id].label
+        : names.size === 1 ? cameraMountLabel(members[0]) : mount.familyLabel || mount.name;
       const numbers = [...new Set(members.map((c) => String(c.number)))];
       const joined = numbers.join(', ');
       if (measureText(label, 600, 2.5) + 2 + measureText(joined, 500, 2.5) <= room) {
-        return { mount, members, label, lines: [joined], shared: true, h: PANEL.row };
+        return { id, members, label, lines: [joined], shared: true, h: PANEL.row };
       }
       const lines = [];
       for (const number of numbers) {
@@ -1630,7 +1647,7 @@
         else { if (last >= 0) lines[last] += ','; lines.push(number); }
       }
       const ink = 2.5 + PANEL.line * lines.length;
-      return { mount, members, label, lines, shared: false, h: Math.max(PANEL.row, Math.ceil((ink + 2.5) / PANEL.step - 1e-9) * PANEL.step) };
+      return { id, members, label, lines, shared: false, h: Math.max(PANEL.row, Math.ceil((ink + 2.5) / PANEL.step - 1e-9) * PANEL.step) };
     });
     const rows = Math.ceil(entries.length / 2);
     // Down the first column, then the second, the way a list is read; a row
@@ -3369,24 +3386,32 @@
     g.appendChild(create('rect', { x: ruled.x, y: ruled.y, width: ruled.w, height: ruled.h, fill: '#ffffff', stroke: 'none', 'data-sheet': 'panel' }));
     if (plan.entries.length) {
       const key = g.appendChild(create('g', { 'data-sheet': 'key' }));
-      const half = p.w / 2, ink = { line: SHEET_INK, solid: SHEET_INK, tint: SHEET_INK };
+      const half = p.w / 2, icon = PANEL.icon, left = icon.inset + icon.w + icon.gap;
       const tops = plan.heights.map((_, r) => y + plan.heights.slice(0, r).reduce((a, b) => a + b, 0));
       for (let r = 1; r < plan.rows; r += 1) sheetLine(key, p.x, tops[r], p.x + p.w, tops[r], SHEET.fine);
       sheetLine(key, p.x + half, y, p.x + half, y + size.key, SHEET.fine);
       plan.entries.forEach((entry, i) => {
         const row = i % plan.rows, x = p.x + Math.floor(i / plan.rows) * half;
         const top = tops[row], h = plan.heights[row], right = x + half - 1.5;
-        key.appendChild(schematicGlyph(entry.members[0], ink, x + 3.5, top + h / 2, 4.8));
+        // The registry's geometry byte for byte, in sheet ink. The ink is set
+        // on the nested svg itself because a standalone file has no style
+        // sheet for the strokes drawn in currentColor.
+        const pictogram = miniature(entry.id, icon.w);
+        pictogram.setAttribute('x', x + icon.inset);
+        pictogram.setAttribute('y', top + (h - icon.h) / 2);
+        pictogram.setAttribute('fill', SHEET_INK);
+        pictogram.setAttribute('color', SHEET_INK);
+        key.appendChild(pictogram);
         // The entry's lines are centred in the row as a block of 2.5 mm
         // capitals 4 mm apart.
         const count = entry.shared ? 1 : 1 + entry.lines.length;
         const first = top + (h - (2.5 + PANEL.line * (count - 1))) / 2 + 2.5;
         if (entry.shared) {
           const numbers = sheetText(key, entry.lines[0], right, first, 2.5, { anchor: 'end' });
-          sheetText(key, entry.label, x + 7, first, 2.5,
-            { weight: 600, width: right - textWidth(numbers) - 2 - (x + 7), field: 'Mount key', place: 'panel' });
+          sheetText(key, entry.label, x + left, first, 2.5,
+            { weight: 600, width: right - textWidth(numbers) - 2 - (x + left), field: 'Mount key', place: 'panel' });
         } else {
-          sheetText(key, entry.label, x + 7, first, 2.5, { weight: 600, width: right - (x + 7), field: 'Mount key', place: 'panel' });
+          sheetText(key, entry.label, x + left, first, 2.5, { weight: 600, width: right - (x + left), field: 'Mount key', place: 'panel' });
           entry.lines.forEach((line, n) => sheetText(key, line, right, first + PANEL.line * (n + 1), 2.5, { anchor: 'end' }));
         }
       });

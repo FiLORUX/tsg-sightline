@@ -94,9 +94,10 @@ try{
   assert.doesNotMatch(svg,/id="layer-dimensions"/);
   assert.match(svg,/POSITION STUDY · NO BASE DRAWING/);
   assert(await page.locator('#context-banner').isVisible(),'persistent missing venue context');
-  assert(await page.locator('#layer-titleblock svg[data-glyph]').count()>0,'bounded legend glyphs');
-  const legend=await page.locator('#layer-titleblock svg[data-glyph]').evaluateAll(nodes=>nodes.map(n=>[Number(n.getAttribute('width')),Number(n.getAttribute('height')),n.getAttribute('viewBox')]));
-  assert(legend.every(([w,h,v])=>w===h&&w>0&&v==='-34 -34 68 68'),'all legend glyphs normalised');
+  assert(await page.locator('#layer-titleblock svg[data-mount-icon]').count()>0,'mount key draws the approved pictograms');
+  assert.equal(await page.locator('#layer-titleblock svg[data-glyph]').count(),0,'no plan glyphs in the mount key');
+  const legend=await page.locator('#layer-titleblock svg[data-mount-icon]').evaluateAll(nodes=>nodes.map(n=>[Number(n.getAttribute('width')),Number(n.getAttribute('height')),n.getAttribute('viewBox')]));
+  assert(legend.every(([w,h,v])=>w===8&&h===6&&v==='0 0 64 48'),'all key pictograms 8 by 6 mm');
   await change('scale-direct',21);
   await text('readout-calibration','Estimated');
   await page.locator('#scale-source').fill('Synthetic checked dimension');
