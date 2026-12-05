@@ -1548,6 +1548,11 @@
   const SHEET = {
     filing: 20, border: 10, band: 5,
     frame: 0.7, thin: 0.35, fine: 0.25, graduation: 0.5,
+    // A DXF base drawing plots at the ISO 128 0.18 mm line: the base is
+    // background to the positions, so it stays a step lighter than the
+    // sheet's own 0.25 mm fine lines. The parser reads no line weights or
+    // outline marking from the DXF, so every layer plots alike.
+    dxf: 0.18,
     block: { w: 180, h: 45, owner: 70 },
     // The centring marks reach 10 mm inside the frame, so the drawing keeps
     // that clearance from it, and the same 10 mm from the title block and
@@ -6133,6 +6138,16 @@
         if (kept.length) path.setAttribute('d', kept.join(''));
         else path.remove();
       }
+    }
+    // On screen the DXF linework is a 0.9 px non-scaling stroke, which only
+    // a browser honours, and only against its own CSS pixel: a drawing
+    // program or a RIP reads that attribute against the file's millimetre
+    // user space and plots 0.9 mm lines. In every output the linework is
+    // therefore an ordinary stroke whose width, divided out of the print
+    // scale, is SHEET.dxf on paper.
+    for (const path of clone.querySelectorAll('#layer-vector path')) {
+      path.removeAttribute('vector-effect');
+      path.setAttribute('stroke-width', String(Number((SHEET.dxf / layout.s).toPrecision(6))));
     }
     const omitted = ['layer-handles', 'layer-calibration'];
     if (!Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) omitted.push('layer-dimensions', 'layer-scalebar');

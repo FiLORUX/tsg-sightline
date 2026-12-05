@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import zlib from 'node:zlib';
 import { chromium } from 'playwright';
 
 const LOGO_DIGEST = 'eb25779dc73d565e92e7268b93b14748d1397293121246a0e2dcbd4ca6294b30';
@@ -1130,14 +1131,36 @@ try {
   const exported = vectorSvg.match(/<g id="layer-vector"[^>]*>(.*?)<\/g>/s)[1];
   assert.equal((exported.match(/d="([^"]*)"/)[1].match(/M/g) || []).length, 1, 'the line outside the crop is not in the export');
   assert.equal(await runs(), 2, 'the editor still holds the whole drawing');
-  // In the print sheet the DXF linework keeps its non-scaling 0.9 px
-  // stroke (about 0.24 mm on paper, an ISO 128 thin line) under the
-  // print copy's own crop clip.
+  // The screen keeps its 0.9 px non-scaling linework. Every output plots
+  // it as an ordinary stroke of 0.18 mm on paper (the ISO 128 line): the
+  // SVG export, the print copy, and the PDF the Print path makes, where
+  // the width is measured through the content stream's own transforms.
+  assert.deepEqual(await hall.locator('#layer-vector path').first().evaluate((n) => [n.getAttribute('stroke-width'), n.getAttribute('vector-effect')]),
+    ['0.9', 'non-scaling-stroke'], 'the screen keeps its linework');
+  const plotScale = Number(vectorSvg.match(/id="viewport"[^>]*transform="matrix\(([-\d.e]+) /)[1]);
+  for (const path of exported.matchAll(/<path[^>]*>/g)) {
+    assert.doesNotMatch(path[0], /vector-effect/, 'no non-scaling stroke in the SVG export');
+    near(Number(path[0].match(/stroke-width="([\d.e-]+)"/)[1]) * plotScale, 0.18, 1e-5, 'SVG export DXF linework (mm)');
+  }
   await hall.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   const printed = await hall.evaluate(() => [...document.querySelectorAll('#print-layer-vector path')].map((n) => ({
-    effect: n.getAttribute('vector-effect'), width: n.getAttribute('stroke-width'), clip: n.closest('[clip-path]')?.getAttribute('clip-path') })));
+    effect: n.getAttribute('vector-effect'), width: +n.getAttribute('stroke-width'), clip: n.closest('[clip-path]')?.getAttribute('clip-path') })));
   assert.ok(printed.length > 0, 'the print sheet carries the DXF linework');
-  for (const p of printed) assert.deepEqual(p, { effect: 'non-scaling-stroke', width: '0.9', clip: 'url(#print-underlay-clip)' }, 'DXF linework printed thin under the crop clip');
+  for (const p of printed) {
+    assert.equal(p.effect, null, 'no non-scaling stroke in the print copy');
+    near(p.width * plotScale, 0.18, 1e-5, 'print copy DXF linework (mm)');
+    assert.equal(p.clip, 'url(#print-underlay-clip)', 'DXF linework printed under the crop clip');
+  }
+  await hall.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await hall.evaluate(() => { window.print = () => {}; });
+  await hall.locator('#action-print').click();
+  await hall.emulateMedia({ media: 'print' });
+  const dxfPdf = await hall.pdf({ preferCSSPageSize: true, printBackground: true });
+  await hall.emulateMedia({ media: 'screen' });
+  const widths = strokedWidths(dxfPdf, [0x2f / 255, 0x3a / 255, 0x45 / 255]);
+  assert.ok(widths.length > 0, 'the DXF linework is stroked as vectors in the PDF');
+  for (const w of widths) near(w * 25.4 / 72, 0.18, 0.001, 'PDF DXF line weight on paper (mm)');
+  assert.equal((dxfPdf.toString('latin1').match(/\/Subtype\s*\/Image/g) || []).length, 0, 'no raster image in the PDF of a DXF sheet');
   await hall.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await hall.context().close();
 
@@ -1146,4 +1169,36 @@ try {
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));
+}
+
+// The line widths, in PDF points, of every stroke painted in a given RGB
+// colour: the content streams are inflated and their graphics state
+// followed (q, Q, cm, gs with /LW, w, RG), so a width is what reaches the
+// page whatever transforms and state dictionaries carry it.
+function strokedWidths(pdf, rgb) {
+  const text = pdf.toString('latin1');
+  const objects = new Map();
+  for (const m of text.matchAll(/(\d+) 0 obj\s*<<([\s\S]*?)>>/g)) objects.set(m[1], m[2]);
+  const states = new Map();
+  for (const m of text.matchAll(/\/(G\d+) (\d+) 0 R/g)) { const lw = /\/LW ([\d.]+)/.exec(objects.get(m[2]) || ''); if (lw) states.set(m[1], Number(lw[1])); }
+  const widths = [];
+  for (const m of text.matchAll(/stream\r?\n/g)) {
+    const start = m.index + m[0].length, end = text.indexOf('endstream', start);
+    let content;
+    try { content = zlib.inflateSync(pdf.subarray(start, end)).toString('latin1'); } catch { continue; }
+    const stack = [], operands = [];
+    let ctm = [1, 0, 0, 1, 0, 0], width = 1, colour = null;
+    for (const token of content.split(/\s+/)) {
+      if (/^-?[\d.]+$/.test(token) || /^\//.test(token)) { operands.push(token); continue; }
+      if (token === 'q') stack.push({ ctm, width, colour });
+      else if (token === 'Q') ({ ctm, width, colour } = stack.pop());
+      else if (token === 'cm') { const [a, b, c, d, e, f] = operands.slice(-6).map(Number); const [A, B, C, D, E, F] = ctm; ctm = [a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F]; }
+      else if (token === 'w') width = Number(operands.at(-1));
+      else if (token === 'gs') { const g = states.get(operands.at(-1).slice(1)); if (g !== undefined) width = g; }
+      else if (token === 'RG') colour = operands.slice(-3).map(Number);
+      else if (token === 'S' && colour && colour.every((v, i) => Math.abs(v - rgb[i]) < 0.002)) widths.push(width * Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2])));
+      operands.length = 0;
+    }
+  }
+  return widths;
 }
