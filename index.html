@@ -3684,9 +3684,19 @@
 
     if (drag.kind === 'telescope') {
       // Only the extension changes: the post stays where it is and the arm keeps
-      // its heading. The edit goes through the inspector's own path.
+      // its heading. The change is clamped to the configured travel, as the
+      // inspector's own path clamps it, but it is drawn like a move or a
+      // rotation: pointer events arrive far faster than frames on a pen or a
+      // high-rate trackpad, and a full synchronous render on every one of them
+      // (plan, inspector, list, previs and autosave) makes the drag stutter on a
+      // large plan. renderDrag() draws at most once per frame, and endDrag()
+      // flushes the last frame, so the saved value is the one under the pointer.
+      if (isPublicViewer()) return;
       const change = telescopeChange(camera, alongArm(camera, world) - (drag.grab || 0), event.shiftKey);
-      if (change) updateSelected(change);
+      if (!change) return;
+      Object.assign(camera, change);
+      if (isArm(camera)) camera.reach = clamp(camera.reach, camera.reachMin, camera.reachMax);
+      renderDrag();
       return;
     }
 
