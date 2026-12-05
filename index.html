@@ -1532,8 +1532,9 @@
     frame: 0.7, thin: 0.35, fine: 0.25, graduation: 0.5,
     block: { w: 180, h: 45, owner: 70 },
     // The centring marks reach 10 mm inside the frame, so the drawing keeps
-    // that clearance from it, and 5 mm from the title block and the panel.
-    clear: 10, gap: 5
+    // that clearance from it, and the same 10 mm from the title block and
+    // the panel, so the clearance above the drawing matches the one below.
+    clear: 10, gap: 10
   };
   // The furniture panel: scale bar, mount key in two columns, then the
   // numbered notes, the client and the base drawing reference as captioned
@@ -1541,12 +1542,14 @@
   // pitch, so beside the block the panel's ruled lines keep to its grid. A
   // row that must wrap its camera numbers, and a notes field longer than
   // one note, grows in steps of half a row (lines 4 mm apart). The panel
-  // abuts the title block (gap 0), so the two read as one assembly, and a
-  // scale bar at its head stands 5 mm above the key.
+  // abuts the title block, so the two read as one assembly. On a trusted
+  // scale the panel's first row is the scale bar, two rows (18 mm) tall,
+  // its lettering and bar 3.25 mm below the row's top, so the 10.5 mm of
+  // ink stands centred in it.
   // Each key entry leads with its rig's approved pictogram, 8 by 6 mm (the
   // registry's 64 by 48 view box), 1.5 mm in from the cell's rule and 1.5 mm
   // before its label. Drawing and measuring use the same figures.
-  const PANEL = { w: 180, scale: 12, head: 5, row: 9, step: 4.5, line: 4, field: 9, gap: 0, icon: { inset: 1.5, w: 8, h: 6, gap: 1.5 } };
+  const PANEL = { w: 180, scale: 18, scaleInset: 3.25, row: 9, step: 4.5, line: 4, field: 9, icon: { inset: 1.5, w: 8, h: 6, gap: 1.5 } };
 
   // The plan's own extent beyond the drawing (badges, symbols, dimensions),
   // in drawing units, measured after each render so the fit can include it.
@@ -1819,13 +1822,13 @@
     return fields;
   }
 
-  // The panel's size with the scale bar at its head, or without it when
-  // the bar stands outboard or the scale is not trusted.
+  // The panel's natural size: the scale bar row on a trusted scale, the
+  // key and the fields.
   function panelSize(withScale) {
     const key = keyLayout(), fields = panelFields();
     const scale = withScale ? PANEL.scale : 0;
     const below = fields.reduce((sum, field) => sum + field.h, 0);
-    return { w: PANEL.w, h: (scale ? scale + PANEL.head : 0) + key.h + below, scale, key: key.h, rows: key.rows, layout: key, fields };
+    return { w: PANEL.w, h: scale + key.h + below, scale, key: key.h, rows: key.rows, layout: key, fields };
   }
 
   // The graphic scale at a ratio, in millimetres on the sheet: four major
@@ -1853,19 +1856,25 @@
     return ratio > 0 && !STANDARD_RATIOS.includes(ratio) ? ratio : null;
   }
 
-  // The scale bar stands outboard, in the bottom left corner of the frame
-  // on the same baseline as the panel's foot, when the band arrangement
-  // leaves room for it there; otherwise (A3, A4, or the column) it stays at
-  // the head of the panel. Outboard, the panel loses the bar's height.
+  // The furniture stands in one assembly in the bottom right corner of the
+  // frame, and the drawing takes the rest. In millimetres:
+  //   - The title block is 180 by 45 on the frame's bottom right corner
+  //     (ISO 7200).
+  //   - The panel (scale bar row, mount key, fields) is 180 wide and abuts
+  //     the block: beside it on its left where the frame is wide enough
+  //     (A3 to A0), stacked on it otherwise (A4), or, where that leaves the
+  //     drawing more room, in a column on the block, the drawing to its left.
+  //   - Beside the block, the assembly's top edge is level: the band is
+  //     H = 9 * ceil(panel / 9) tall, at least 45, so it keeps the block's
+  //     9 mm row grid. The panel runs from the band's top edge to the frame,
+  //     its notes field taking up any height its content leaves; above the
+  //     block, the block's column is closed by an empty field H - 45 tall,
+  //     a whole number of rows, outlined with the block.
+  //   - The drawing's free area keeps 10 mm from the frame and 10 mm from
+  //     the assembly, the same clearance on every side, and the drawing is
+  //     centred in it, so it stands as far below the frame's top edge as
+  //     above the assembly's top edge.
   function sheetFor(paperId, setting) {
-    if (Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) {
-      const out = arrangeSheet(paperId, setting, true);
-      if (out.scaleBar?.outboard && out.panel.x - SHEET.gap - out.scaleBar.x >= scaleBarSpan(out.ratio).width) return out;
-    }
-    return arrangeSheet(paperId, setting, false);
-  }
-
-  function arrangeSheet(paperId, setting, outboard) {
     const paper = paperId in PAPERS ? paperId : 'A3';
     const [W, H] = PAPERS[paper];
     const frame = { x: SHEET.filing, y: SHEET.border, w: W - SHEET.filing - SHEET.border, h: H - 2 * SHEET.border };
@@ -1873,43 +1882,26 @@
     // The title block's right and bottom edges are the frame itself.
     const block = { x: right - SHEET.block.w, y: bottom - SHEET.block.h, w: SHEET.block.w, h: SHEET.block.h };
     const trusted = Spatial.trusted(state.scaleEvidence, state.pxPerMetre);
-    const headed = panelSize(trusted), size = outboard ? panelSize(false) : headed;
+    const size = panelSize(trusted);
     const extent = drawingExtent();
     const inner = { x: frame.x + SHEET.clear, y: frame.y + SHEET.clear };
     const arrangements = [];
     // (a) A column on the right: the panel stands on the title block and the
-    // drawing takes the frame to the left of both. The scale bar stays at
-    // the head of the panel.
-    const column = { x: block.x, y: block.y - PANEL.gap - headed.h, w: headed.w, h: headed.h };
+    // drawing takes the frame to the left of both.
+    const column = { x: block.x, y: block.y - size.h, w: size.w, h: size.h };
     if (column.y >= inner.y && block.x - SHEET.gap > inner.x) {
-      arrangements.push({ side: 'column', panel: column, size: headed, scaleBar: trusted ? { x: column.x, y: column.y, outboard: false } : null,
+      arrangements.push({ side: 'column', panel: column, cap: null,
         area: { x: inner.x, y: inner.y, w: block.x - SHEET.gap - inner.x, h: bottom - SHEET.clear - inner.y } });
     }
-    // (b) A band along the foot: the panel beside the title block where the
-    // sheet is wide enough, stacked on it otherwise (A4), and the drawing
-    // takes the full width of the frame above the band. Beside the block
-    // the panel stands on the frame like the block, so its fields end on
-    // the block's bottom edge and its rules keep to the block's row grid.
-    // An outboard scale bar sits 10 mm in from the frame, its lettering's
-    // baseline 2.5 mm above the frame's bottom edge.
-    const beside = block.x - PANEL.gap - size.w >= inner.x;
+    // (b) A band along the foot, the drawing across the full width above it.
+    const beside = block.x - size.w >= inner.x;
+    const bandHeight = Math.max(SHEET.block.h, Math.ceil(size.h / PANEL.row - 1e-9) * PANEL.row);
     const band = beside
-      ? { x: block.x - PANEL.gap - size.w, y: bottom - size.h, w: size.w, h: size.h }
-      : { x: block.x, y: block.y - PANEL.gap - size.h, w: size.w, h: size.h };
-    const bar = !trusted ? null : outboard && beside
-      ? { x: frame.x + SHEET.clear, y: bottom - 13.5, outboard: true }
-      : { x: band.x, y: band.y, outboard: false };
-    const top = Math.min(block.y, band.y, bar?.outboard ? bar.y : Infinity) - SHEET.gap;
-    arrangements.push({ side: 'band', panel: band, size: outboard && beside ? size : headed, scaleBar: bar,
-      area: { x: inner.x, y: inner.y, w: right - SHEET.clear - inner.x, h: Math.max(1, top - inner.y) } });
-    if (!beside && outboard) {
-      // Stacked on the block there is no room beside the panel: the bar
-      // stays at its head.
-      const last = arrangements[arrangements.length - 1];
-      last.panel = { x: block.x, y: block.y - PANEL.gap - headed.h, w: headed.w, h: headed.h };
-      last.scaleBar = { x: last.panel.x, y: last.panel.y, outboard: false };
-      last.area.h = Math.max(1, Math.min(block.y, last.panel.y) - SHEET.gap - inner.y);
-    }
+      ? { x: block.x - size.w, y: bottom - bandHeight, w: size.w, h: bandHeight }
+      : { x: block.x, y: block.y - size.h, w: size.w, h: size.h };
+    const cap = beside && bandHeight > SHEET.block.h ? { x: block.x, y: band.y, w: block.w, h: bandHeight - SHEET.block.h } : null;
+    arrangements.push({ side: 'band', panel: band, cap,
+      area: { x: inner.x, y: inner.y, w: right - SHEET.clear - inner.x, h: Math.max(1, band.y - SHEET.gap - inner.y) } });
 
     // Drawing millimetres per drawing unit: from the ratio on a trusted scale,
     // from the free area otherwise.
@@ -1949,11 +1941,12 @@
     };
     const dx = centre(pick.area.x, pick.area.w, v.x, v.w, extent.x, extent.w);
     const dy = centre(pick.area.y, pick.area.h, v.y, v.h, extent.y, extent.h);
+    // The scale bar is the panel's first row, inset like the panel's text.
+    const scaleBar = trusted ? { x: pick.panel.x + 1.2, y: pick.panel.y + PANEL.scaleInset } : null;
     return {
-      paper, W, H, landscape: W > H, frame, block, panel: pick.panel, area: pick.area, side: pick.side, size: pick.size,
-      scaleBar: pick.scaleBar,
-      trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent,
-      drawing: (() => { const v = underlayRect(); return { x: dx + v.x * s, y: dy + v.y * s, w: v.w * s, h: v.h * s }; })()
+      paper, W, H, landscape: W > H, frame, block, panel: pick.panel, cap: pick.cap, area: pick.area, side: pick.side, size,
+      scaleBar, trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent,
+      drawing: { x: dx + v.x * s, y: dy + v.y * s, w: v.w * s, h: v.h * s }
     };
   }
 
@@ -3254,11 +3247,7 @@
     // Centring marks at the ends of both axes of symmetry, from the grid
     // reference border to 10 mm inside the frame (ISO 5457 4.3). The inner
     // part is left out where the title block or the panel stands.
-    const furniture = [layout.block, layout.panel];
-    if (layout.scaleBar?.outboard && layout.ratio) {
-      const span = scaleBarSpan(layout.ratio);
-      furniture.push({ x: layout.scaleBar.x, y: layout.scaleBar.y, w: span.width, h: span.height });
-    }
+    const furniture = [layout.block, layout.panel, layout.cap].filter(Boolean);
     const clearOf = (x1, y1, x2, y2) => !furniture.some((r) =>
       Math.max(x1, x2) > r.x && Math.min(x1, x2) < r.x + r.w && Math.max(y1, y2) > r.y && Math.min(y1, y2) < r.y + r.h);
     for (const [x0, y0, x1, y1, x2, y2] of [
@@ -3316,10 +3305,11 @@
     // major division without any instrument other than the eye.
     // Snapping to a one, two or five multiple guarantees a round division the
     // eye can subdivide (scaleBarSpan). The bar starts far enough in that the
-    // figure centred over its left end keeps clear of whatever stands left
-    // of it, the frame on A4.
+    // figure centred over its left end keeps clear of the panel's outline.
     const { majors, step, unit, barLength, lead } = scaleBarSpan(layout.ratio), height = 2, tidy = tidyFigure;
     const p = layout.scaleBar, zero = p.x + lead + unit, top = p.y + 4.5;
+    // The panel's first row, on white like the rest of the panel.
+    g.appendChild(create('rect', { x: layout.panel.x, y: layout.panel.y, width: layout.panel.w, height: PANEL.scale, fill: '#ffffff', stroke: 'none', 'data-sheet': 'scale-row' }));
     const group = g.appendChild(create('g', { 'data-sheet': 'scale' }));
     const segment = (x, width, filled) => group.appendChild(create('rect', {
       x, y: top, width, height, fill: filled ? SHEET_INK : '#ffffff', stroke: SHEET_INK, 'stroke-width': SHEET.fine
@@ -3419,9 +3409,20 @@
   // block's own caption and value lettering.
   function renderPanel(g, layout) {
     const p = layout.panel, size = layout.size, plan = size.layout;
-    let y = p.y + (size.scale ? size.scale + PANEL.head : 0);
-    const ruled = { x: p.x, y, w: p.w, h: p.y + p.h - y };
-    g.appendChild(create('rect', { x: ruled.x, y: ruled.y, width: ruled.w, height: ruled.h, fill: '#ffffff', stroke: 'none', 'data-sheet': 'panel' }));
+    const ruled = { x: p.x, y: p.y, w: p.w, h: p.h };
+    // The scale bar row heads the panel; renderScaleBar paints it in the
+    // layer below, so the white ground here starts under it.
+    let y = p.y + size.scale;
+    g.appendChild(create('rect', { x: p.x, y, width: p.w, height: p.y + p.h - y, fill: '#ffffff', stroke: 'none', 'data-sheet': 'panel' }));
+    if (size.scale && (plan.entries.length || size.fields.length)) sheetLine(g, p.x, y, p.x + p.w, y, SHEET.thin, { 'data-sheet': 'scale-rule' });
+    // Beside the block the panel runs to the frame, and the notes field
+    // takes the height its content leaves.
+    const spare = Math.max(0, p.h - size.h);
+    if (layout.cap) {
+      const cap = g.appendChild(create('g', { 'data-sheet': 'block-cap' }));
+      cap.appendChild(create('rect', { x: layout.cap.x, y: layout.cap.y, width: layout.cap.w, height: layout.cap.h, fill: '#ffffff', stroke: 'none' }));
+      sheetRect(cap, layout.cap, SHEET.frame);
+    }
     if (plan.entries.length) {
       const key = g.appendChild(create('g', { 'data-sheet': 'key' }));
       const half = p.w / 2, icon = PANEL.icon, left = icon.inset + icon.w + icon.gap;
@@ -3466,11 +3467,13 @@
         note.lines.forEach((text, i) => sheetText(group, text, p.x + 1.2 + (i ? note.indent : 0), y + 7.3 + PANEL.line * line++,
           NOTE_HEIGHT, { min: NOTE_HEIGHT }));
       }
-      y += field.h;
+      y += field.h + (field.id === 'notes' ? spare : 0);
     }
     // The outline is the frame's weight, like the title block's, so the two
     // read as one assembly; the rules between sections stay thin.
-    sheetRect(g, ruled, SHEET.frame, { 'data-sheet': 'panel-outline' });
+    // The panel's own height, before it is drawn to the band's level top,
+    // for anyone checking the layout.
+    sheetRect(g, ruled, SHEET.frame, { 'data-sheet': 'panel-outline', 'data-content-height': size.h });
   }
 
   /* Chrome --------------------------------------------------------------- */
@@ -4132,15 +4135,13 @@
   // the length of a building and both ends cannot be on screen at a useful zoom.
   const CLICK_TOLERANCE = 4;
 
-  // The title block, the panel, an outboard scale bar and the borders are
-  // sheet furniture, not floor: a position placed on them would be printed
-  // over them, so a click there places nothing.
+  // The title block with the field that closes its column, the panel and
+  // the borders are sheet furniture, not floor: a position placed on them
+  // would be printed over them, so a click there places nothing.
   function onTitleStrip(world) {
     const layout = sheetLayout(), x = world.x * layout.s + layout.dx, y = world.y * layout.s + layout.dy;
     const within = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-    const bar = layout.scaleBar?.outboard ? scaleBarSpan(layout.ratio) : null;
-    return !within(layout.frame) || within(layout.block) || within(layout.panel) ||
-      Boolean(bar && within({ x: layout.scaleBar.x, y: layout.scaleBar.y, w: bar.width, h: bar.height }));
+    return !within(layout.frame) || within(layout.block) || within(layout.panel) || Boolean(layout.cap && within(layout.cap));
   }
 
   function performModeClick(world) {

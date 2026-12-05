@@ -93,14 +93,15 @@ const sheet = (page) => page.evaluate(() => {
     notes: box(document.querySelector('#layer-titleblock [data-sheet="notes"]')),
     // The notes' lettering alone, without the rule above the field.
     notesText: [...document.querySelectorAll('#layer-titleblock [data-sheet="notes"] [data-lettering]')].map(box).reduce(union),
-    panel: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="panel"]'); return n && rect(n); })(),
+    panel: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="panel-outline"]'); return n && rect(n); })(),
+    cap: (() => { const n = document.querySelector('#layer-titleblock [data-sheet="block-cap"] rect'); return n && rect(n); })(),
+    viewport: toMm(rect(document.getElementById('paper-rect'))),
     centring: [...layer.querySelectorAll('[data-sheet="centring"]')].map((n) => +n.getAttribute('stroke-width')),
     trims: layer.querySelectorAll('[data-sheet="trim"]').length,
     size: layer.querySelector('[data-sheet="size"]')?.getAttribute('aria-label'),
     // Lowest baseline of the lettering in the bottom border.
     footBaseline: Math.max(...['size', 'tool'].map((k) => +layer.querySelector(`[data-sheet="${k}"]`).dataset.y)),
     footTop: Math.min(...['size', 'tool'].map((k) => { const n = layer.querySelector(`[data-sheet="${k}"]`); return +n.dataset.y - +n.dataset.height; })),
-    footInk: ['size', 'tool'].map((k) => { const n = layer.querySelector(`[data-sheet="${k}"]`), b = n.getBBox(), w = +n.getAttribute('stroke-width'); return { x: b.x - w / 2, y: b.y - w / 2, w: b.width + w, h: b.height + w }; }),
     gridInk: [...layer.querySelectorAll('[data-sheet="grid"] [data-lettering]')].map((n) => { const b = n.getBBox(), w = +n.getAttribute('stroke-width'); return { text: n.getAttribute('aria-label'), x: b.x - w / 2, y: b.y - w / 2, w: b.width + w, h: b.height + w }; }),
     gridLabels: [...layer.querySelectorAll('[data-sheet="grid"] [data-lettering]')].map((n) => n.getAttribute('aria-label')),
     gridHeight: +layer.querySelector('[data-sheet="grid"] [data-lettering]').dataset.height,
@@ -195,7 +196,19 @@ try {
       near(s.panel.y + s.panel.h, s.block.y + s.block.h, 1e-3, paper + ' panel stands on the frame');
       near(((s.block.y - s.key.y) % 4.5 + 4.5) % 4.5, 0, 1e-3, paper + ' key starts on the block\'s half-row grid');
       assert.ok(s.notes.y >= s.key.y + s.key.h - 1e-3, paper + ' notes below the key');
+      // The foot band's top edge is level: the panel and the block's column
+      // start at one height, a whole number of 9 mm rows above the frame.
+      near(s.panel.y, s.cap ? s.cap.y : s.block.y, 1e-6, paper + ' panel and title block column level at the top');
+      near(s.panel.h % 9, 0, 1e-6, paper + ' band height on the block\'s 9 mm grid');
+      if (s.cap) near(s.cap.y + s.cap.h, s.block.y, 1e-6, paper + ' field closing the block column meets the block');
+      assert.ok(s.scale.y >= s.panel.y && s.scale.y + s.scale.h <= s.panel.y + 18 && s.scale.x >= s.panel.x + 1.2 - 1e-6, paper + ' scale bar is the panel\'s first row');
     }
+    // The drawing keeps the same clearance above, to the frame, as below, to
+    // the furniture's top edge (or to the frame, beside a column).
+    const assemblyTop = Math.min(s.panel.y, s.block.y, s.cap ? s.cap.y : Infinity);
+    const below = s.arrangement === 'band' ? assemblyTop : s.frame.y + s.frame.h;
+    near(s.viewport.y - s.frame.y, below - (s.viewport.y + s.viewport.h), 1e-3, paper + ' equal clearance above and below the drawing');
+    assert.ok(s.viewport.y - s.frame.y >= 10 - 1e-6, paper + ' at least 10 mm from the frame');
     // Lettering keeps at least 0.3 mm of white from every ruled line and from
     // the block's outline, and a value stands at least 1.5 mm under its caption.
     const pad = (r, d) => ({ x: r.x - d, y: r.y - d, w: r.w + 2 * d, h: r.h + 2 * d });
@@ -430,7 +443,8 @@ try {
       viewport: { x: (v.x - m.e) / m.a, y: (v.y - m.f) / m.d, w: v.w / m.a, h: v.h / m.d },
       frame: attr(document.querySelector('#layer-sheet [data-sheet="frame"]')),
       block: box(document.querySelector('#layer-titleblock [data-sheet="block"]')),
-      panel: attr(document.querySelector('#layer-titleblock [data-sheet="panel"]')),
+      panel: attr(document.querySelector('#layer-titleblock [data-sheet="panel-outline"]')),
+      content: +document.querySelector('#layer-titleblock [data-sheet="panel-outline"]').dataset.contentHeight,
       outline: +document.querySelector('#layer-titleblock [data-sheet="panel-outline"]').getAttribute('stroke-width'),
       key: box(document.querySelector('#layer-titleblock [data-sheet="key"]')),
       scale: box(document.querySelector('#layer-scalebar [data-sheet="scale"]')),
@@ -601,8 +615,7 @@ try {
   // The ruled panel starts at the key; a scale bar at its head adds its
   // 12 mm and the 5 mm above the key.
   const freeArea = (a) => {
-    const bottom = a.frame.y + a.frame.h, outboard = a.scale && a.scale.x < a.panel.x;
-    const top = Math.min(a.block.y, outboard ? a.panel.y : a.panel.y - 17, outboard ? bottom - 13.5 : Infinity) - 5;
+    const top = Math.min(a.block.y, a.panel.y) - 10;
     return { x: a.frame.x + 10, y: a.frame.y + 10, r: a.frame.x + a.frame.w - 10, b: top };
   };
   const STANDARD = [20, 50, 100, 200, 500, 1000, 2000, 5000];
@@ -619,12 +632,8 @@ try {
     near(a.panel.y + a.panel.h, a.frame.y + a.frame.h, 1e-6, paper + ' panel stands on the frame');
     assert.equal(a.outline, 0.7, paper + ' panel outline at the frame weight');
     assert.ok(a.graduation.every((x) => x >= 10 - 1e-9 && x <= 15 + 1e-9) && a.graduation.includes(15), paper + ' graduation at x 10 to 15');
-    if (paper === 'A1') {
-      assert.ok(a.scale.x >= 30 - 1e-6 && a.scale.x < 32 && a.scale.x + a.scale.w <= a.panel.x - 5, 'A1 scale bar outboard from x 30');
-      near(a.scaleBaseline, a.frame.y + a.frame.h - 2.5, 1e-6, 'A1 scale bar lettering 2.5 mm above the frame');
-    } else {
-      assert.ok(a.scale.x >= a.panel.x && a.scale.x + a.scale.w <= a.panel.x + a.panel.w && a.scale.y + a.scale.h <= a.key.y, 'A3 scale bar at the panel head');
-    }
+    assert.ok(a.scale.x >= a.panel.x + 1.2 - 1e-6 && a.scale.x + a.scale.w <= a.panel.x + a.panel.w - 1.2 && a.scale.y >= a.panel.y && a.scale.y + a.scale.h <= a.panel.y + 18 && a.panel.y + 18 <= a.key.y + 1e-6,
+      paper + ' scale bar in the panel\'s first row, above the key');
   }
 
   // The exported PNG: outside the crop the sheet is paper white, the
@@ -718,7 +727,7 @@ try {
   assert.equal(longNote.length, 200);
   const notesLines = () => hall.evaluate(() => [...document.querySelectorAll('#layer-titleblock [data-sheet="notes"] [data-lettering]')].map((n) => ({
     text: n.getAttribute('aria-label'), x: +n.dataset.x, y: +n.dataset.y, size: n.dataset.height })));
-  const panelHeight = async () => (await assembly(hall)).panel.h;
+  const panelHeight = async () => (await assembly(hall)).content;
   const shortPanel = await panelHeight();
   await hall.locator('#meta-notes').fill(longNote);
   const lines = (await notesLines()).slice(1);
@@ -730,6 +739,8 @@ try {
   assert.ok(lines.every((l, i) => !i || Math.abs(l.y - lines[i - 1].y - 4) < 1e-9), 'every line 4 mm below the last');
   const expected = (n) => Math.max(9, Math.ceil((7.3 + 4 * (n - 1) + 1.7) / 4.5 - 1e-9) * 4.5);
   near(await panelHeight() - shortPanel, expected(lines.length) - expected(2), 1e-6, 'the notes field grows with its lines');
+  const grown = await assembly(hall);
+  near(grown.panel.h, Math.max(45, Math.ceil(grown.content / 9 - 1e-9) * 9), 1e-6, 'the band grows by whole rows to hold the panel');
   assert.doesNotMatch(await hall.locator('#readout-plot').textContent(), /Notes does not fit/);
   await hall.locator('#meta-notes').fill('');
 
