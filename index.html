@@ -2464,6 +2464,7 @@
       fill: colours.tint, stroke: 'none'
     }));
     layers.handles.appendChild(group);
+    telescopeHandle(camera, colours, A);
 
     // The axis of rotation, marked so it can be checked rather than trusted.
     const axis = create('g', { 'pointer-events': 'none' });
@@ -2479,6 +2480,106 @@
       stroke: '#14181c', 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke'
     }));
     layers.handles.appendChild(axis);
+  }
+
+  // A telescopic arm is planned by pulling it in and out, so the head carries a
+  // grip that slides along the boom axis only. The travel between the shortest
+  // and the longest configured extension is marked with end stops, and while the
+  // grip is held the extension is dimensioned from the post in the same style as
+  // a measured dimension, because that is the figure the crane crew is given.
+  function telescopeTravel(camera) {
+    const b = Grip.boom(camera);
+    if (!isTelescopic(camera) || !b.valid || !(b.max - b.min > 0.01)) return null;
+    return b;
+  }
+
+  function telescopeHandle(camera, colours, A) {
+    const b = telescopeTravel(camera);
+    if (!b || isPublicViewer()) return;
+    const k = state.pxPerMetre, h = camera.heading;
+    const along = (m, side = 0) => {
+      const p = pointOnCircle(camera.x, camera.y, m * k, h);
+      return pointOnCircle(p.x, p.y, side, h + 90);
+    };
+    const stops = create('g', { 'pointer-events': 'none' });
+    for (const m of [b.min, b.max]) {
+      const p = along(m, -9 * A), q = along(m, 9 * A);
+      stops.appendChild(create('line', { x1: p.x, y1: p.y, x2: q.x, y2: q.y,
+        stroke: colours.tint, 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke' }));
+    }
+    layers.handles.appendChild(stops);
+
+    // The grip is a capsule aligned with the arm and marked with two chevrons,
+    // so it reads as "slide in or out" rather than "rotate" or "move".
+    const head = lensOrigin(camera);
+    const r = Math.max(9 / state.view.k, 8 * A), length = r * 1.9;
+    const grip = create('g', {
+      'data-role': 'telescope', 'data-id': camera.id, style: 'cursor:grab',
+      transform: `translate(${head.x} ${head.y}) rotate(${h})`
+    });
+    grip.appendChild(create('rect', { x: -r, y: -length, width: r * 2, height: length * 2, rx: r,
+      fill: '#ffffff', stroke: colours.tint, 'stroke-width': 2.2, 'vector-effect': 'non-scaling-stroke' }));
+    const c = r * 0.55;
+    grip.appendChild(create('path', {
+      d: `M ${-c} ${-length * 0.35} L 0 ${-length * 0.35 - c} L ${c} ${-length * 0.35} ` +
+         `M ${-c} ${length * 0.35} L 0 ${length * 0.35 + c} L ${c} ${length * 0.35}`,
+      fill: 'none', stroke: colours.tint, 'stroke-width': 2, 'stroke-linecap': 'round',
+      'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke'
+    }));
+    const title = create('title', {});
+    title.textContent = 'Drag along the arm to telescope';
+    grip.appendChild(title);
+    layers.handles.appendChild(grip);
+
+    if (drag.kind !== 'telescope' || drag.id !== camera.id) return;
+    // Live dimension from the post to the head, offset to one side of the arm
+    // so it never sits on top of the boom it measures.
+    const ink = '#14181c', offset = 46 * A, a = along(0, offset), z = along(b.reach, offset);
+    const dim = create('g', { 'pointer-events': 'none', 'data-live': 'telescope' });
+    for (const [m, end] of [[0, a], [b.reach, z]]) {
+      const base = along(m, 6 * A);
+      dim.appendChild(create('line', { x1: base.x, y1: base.y, x2: end.x + (end.x - base.x) * 0.25, y2: end.y + (end.y - base.y) * 0.25,
+        stroke: ink, 'stroke-width': 0.9, 'vector-effect': 'non-scaling-stroke' }));
+    }
+    dim.appendChild(create('line', { x1: a.x, y1: a.y, x2: z.x, y2: z.y,
+      stroke: ink, 'stroke-width': 1.4, 'vector-effect': 'non-scaling-stroke' }));
+    const angle = h - 90, tick = toRadians(angle + 45), dx = Math.cos(tick) * 11 * A, dy = Math.sin(tick) * 11 * A;
+    for (const point of [a, z]) dim.appendChild(create('line', {
+      x1: point.x - dx, y1: point.y - dy, x2: point.x + dx, y2: point.y + dy,
+      stroke: ink, 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke'
+    }));
+    const turned = ((angle % 360) + 540) % 360 - 180;
+    const upright = turned > 90 || turned < -90 ? turned + 180 : turned;
+    // The figure goes on the far side of the dimension line from the arm, so the
+    // boom, the dimension and the text read as three separate layers.
+    const tilt = toRadians(upright), n = { x: Math.cos(toRadians(h)), y: Math.sin(toRadians(h)) };
+    const outward = -Math.sin(tilt) * n.x + Math.cos(tilt) * n.y > 0 ? 14 * A + 24 * A * 0.72 : -14 * A;
+    const label = create('text', {
+      transform: `translate(${(a.x + z.x) / 2} ${(a.y + z.y) / 2}) rotate(${upright}) translate(0 ${outward})`,
+      'text-anchor': 'middle', fill: ink,
+      'font-family': 'ui-monospace, Menlo, Consolas, monospace',
+      'font-size': 24 * A, 'font-weight': 600,
+      stroke: '#ffffff', 'stroke-width': 4, 'stroke-linejoin': 'round',
+      'paint-order': 'stroke', 'vector-effect': 'non-scaling-stroke'
+    });
+    label.textContent = `${Spatial.trusted(state.scaleEvidence, state.pxPerMetre) ? '' : '~'}${format(b.reach, b.reach < 10 ? 2 : 1)} m`;
+    dim.appendChild(label);
+    layers.handles.appendChild(dim);
+  }
+
+  // The change that telescopes the selected arm to a horizontal extension,
+  // clamped to its configured travel. Shift snaps to half metres. A spatial boom
+  // stores the installed pivot-to-head length, so the horizontal figure is
+  // converted back through the entered boom elevation.
+  function telescopeChange(camera, metres, snap) {
+    const b = telescopeTravel(camera);
+    if (!b || !Number.isFinite(metres)) return null;
+    const step = snap ? 0.5 : 0.01;
+    const horizontal = clamp(Math.round(metres / step) * step, b.min, b.max);
+    const p = Grip.profile(camera);
+    if (p.boomMode !== 'spatial') return { reach: Number(horizontal.toFixed(3)) };
+    const co = Math.cos(toRadians(p.boomElevation));
+    return { grip: { ...p, boomLength: Number(clamp(horizontal / co, p.boomMin, p.boomMax).toFixed(4)) } };
   }
 
   function renderCalibration() {
@@ -3344,7 +3445,7 @@
   function snapshotTouchEdit(event){
     const target=event.target.closest('[data-role]');
     const c=target&&state.mode==='select'?state.cameras.find(x=>x.id===target.dataset.id):null;
-    return c?{id:c.id,x:c.x,y:c.y,heading:c.heading,headPan:c.headPan,path:c.path.map(p=>({...p}))}:null;
+    return c?{id:c.id,x:c.x,y:c.y,heading:c.heading,headPan:c.headPan,reach:c.reach,grip:c.grip,path:c.path.map(p=>({...p}))}:null;
   }
   function resetDrag(rollback=false){
     if(rollback&&touchEdit){
@@ -3434,10 +3535,12 @@
     if (target) {
       const camera = state.cameras.find((item) => item.id === target.dataset.id);
       state.selectedId = target.dataset.id;
-      drag.kind = target.dataset.role === 'handle' ? 'rotate' : 'move';
+      drag.kind = target.dataset.role === 'handle' ? 'rotate' : target.dataset.role === 'telescope' ? 'telescope' : 'move';
       drag.id = target.dataset.id;
       drag.pointerId = event.pointerId;
       drag.offset = { x: world.x - camera.x, y: world.y - camera.y };
+      // Where on the grip it was taken, so the head does not jump to the pointer.
+      if (drag.kind === 'telescope') drag.grab = alongArm(camera, world) - Grip.boom(camera).reach;
       svg.setPointerCapture(event.pointerId);
       render();
       return;
@@ -3477,6 +3580,14 @@
     if (!camera) return;
     const world = eventToWorld(event);
 
+    if (drag.kind === 'telescope') {
+      // Only the extension changes: the post stays where it is and the arm keeps
+      // its heading. The edit goes through the inspector's own path.
+      const change = telescopeChange(camera, alongArm(camera, world) - (drag.grab || 0), event.shiftKey);
+      if (change) updateSelected(change);
+      return;
+    }
+
     if (drag.kind === 'move') {
       const shiftX = world.x - drag.offset.x - camera.x;
       const shiftY = world.y - drag.offset.y - camera.y;
@@ -3497,6 +3608,12 @@
     }
     renderDrag();
   });
+
+  // Distance in metres from the post along the arm's heading.
+  function alongArm(camera, world) {
+    const rad = toRadians(camera.heading);
+    return ((world.x - camera.x) * Math.sin(rad) - (world.y - camera.y) * Math.cos(rad)) / state.pxPerMetre;
+  }
 
   let pendingDragFrame=0;
   function renderDrag(){if(!pendingDragFrame)pendingDragFrame=requestAnimationFrame(()=>{pendingDragFrame=0;render()})}
@@ -3535,6 +3652,7 @@
     }
 
     const wasClick = drag.kind === 'pan' && drag.pendingWorld && drag.moved <= CLICK_TOLERANCE;
+    const wasTelescope = drag.kind === 'telescope';
     const point = drag.pendingWorld;
     drag.kind = null;
     drag.id = null;
@@ -3542,6 +3660,8 @@
     drag.pendingWorld = null;
     drag.moved = 0;
     svg.classList.remove('is-panning');
+    // The live extension dimension belongs to the gesture, not to the drawing.
+    if (wasTelescope) renderHandles();
     if (wasClick) performModeClick(point);
   }
 
