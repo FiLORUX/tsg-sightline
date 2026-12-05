@@ -1454,20 +1454,37 @@
         card = { x: Math.max(0, W - cardW), y: strip.y + band - cardH, w: cardW, h: cardH };
         scale = trusted ? { x: 0, y: strip.y + band - barH, w: cardW, h: barH } : null;
       }
-      const left = Math.min(0, card.x), top = 0;
+      // The column holds the card with the scale bar stacked above it, so it is
+      // only usable when that stack fits within the drawing's own height. A
+      // long, shallow drawing (a hall, a track run, a stage strip) would
+      // otherwise push the card's head above the sheet, and the exports would
+      // cut it off. The top edge still follows the strip's content, so no
+      // arrangement can ever place anything off the paper.
+      const fits = side !== 'right' || cardH + (scale ? unit + barH : 0) <= H + 1e-6;
+      const left = Math.min(0, card.x), top = Math.min(0, card.y, scale ? scale.y : 0);
       const right = Math.max(W, strip.x + strip.w, card.x + card.w), bottom = Math.max(H, strip.y + strip.h);
       // One grid unit of paper outside a hairline border, and one inside it.
       const sheet = { x: left - 2 * unit, y: top - 2 * unit, w: right - left + 4 * unit, h: bottom - top + 4 * unit };
       const border = { x: left - unit, y: top - unit, w: right - left + 2 * unit, h: bottom - top + 2 * unit };
-      return { A, unit, drawing, strip, card, scale, sheet, border };
+      return { A, unit, drawing, strip, card, scale, sheet, border, fits };
     };
-    // The strip goes on whichever side adds the least paper: along the short
-    // side of the drawing, so a wide arena gets a column and a tall studio a
-    // foot strip, and the empty part of the strip stays as small as it can be.
-    // Equal cases keep the right-hand column.
-    const added = (l) => l.sheet.w * l.sheet.h;
-    const right = arrange('right'), foot = arrange('foot');
-    return added(foot) < added(right) - 1e-6 ? foot : right;
+    // The strip goes where it costs the plot least. A column that cannot hold
+    // the card and the scale bar is never used. Then, on a trusted scale, the
+    // arrangement that prints at the larger scale on the selected paper wins,
+    // because the printed ratio is what the sheet is for; with a fixed ratio,
+    // the one that fits the paper at that ratio. Then the one that adds the
+    // least paper: along the short side of the drawing, so a wide arena gets a
+    // column and a tall studio a foot strip. Equal cases keep the column.
+    const candidates = [arrange('right'), arrange('foot')].filter((l) => l.fits);
+    const rank = (l) => {
+      const plot = trusted ? plotFor(l.sheet) : null;
+      return [plot ? (plot.chosen ? (plot.fits ? 0 : 1) : plot.ratio) : 0, l.sheet.w * l.sheet.h];
+    };
+    const better = (a, b) => {
+      const [ra, rb] = [rank(a), rank(b)];
+      return ra[0] !== rb[0] ? ra[0] < rb[0] : ra[1] < rb[1] - 1e-6;
+    };
+    return candidates.reduce((best, l) => (better(l, best) ? l : best));
   }
 
   // The badge sits directly behind the axis of rotation, so it never drifts when
@@ -1488,10 +1505,16 @@
 
   function outputPlot() {
     if (!Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) return null;
-    const [longSide, shortSide] = PAPERS[state.sheet.paper] || PAPERS.A3;
     // The printed sheet includes the title strip, so the fit is checked on the
     // whole sheet; the drawing keeps the same metres per millimetre.
-    const frame = sheetLayout().sheet;
+    return plotFor(sheetLayout().sheet);
+  }
+
+  // The ratio and printed size of a sheet frame on the selected paper. It is
+  // kept separate from outputPlot() so the sheet layout can compare candidate
+  // arrangements without asking for the layout it is still choosing.
+  function plotFor(frame) {
+    const [longSide, shortSide] = PAPERS[state.sheet.paper] || PAPERS.A3;
     const sheetW = frame.w / state.pxPerMetre;
     const sheetH = frame.h / state.pxPerMetre;
     const landscape = sheetW >= sheetH;
