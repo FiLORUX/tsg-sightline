@@ -391,6 +391,7 @@
         <g id="layer-titleblock" pointer-events="none"></g>
         <g id="layer-handles"></g>
         <g id="layer-calibration" pointer-events="none"></g>
+        <g id="layer-crop" data-editor-only=""></g>
       </g>
     </svg>
 
@@ -555,6 +556,10 @@
       </div>
       <input type="file" id="file-plan" accept="image/*,.dxf">
       <div id="underlay-controls" hidden>
+        <div class="button-row" style="margin-top:6px">
+          <button id="action-crop-plan" title="Show only the drawing area of the plan, without its frame and title block">Crop plan</button>
+          <button id="action-clear-crop">Clear crop</button>
+        </div>
         <div class="readout" id="readout-crop"></div>
       </div>
       <div id="vector-controls" hidden>
@@ -1530,6 +1535,10 @@
   let plotExtent = null;
   // Title block fields whose content had to be cut to fit, for the readout.
   let sheetOverflow = [];
+  // The crop being edited: its rectangle in whole content units and the
+  // pointer gesture under way, or null outside crop mode.
+  let cropEdit = null;
+  const cropEditing = () => cropEdit !== null;
 
   function measurePlotExtent() {
     let box = null;
@@ -1747,6 +1756,7 @@
     viewport.setAttribute('transform',
       `translate(${state.view.x} ${state.view.y}) scale(${state.view.k})`);
     updateScaleBar();
+    renderCropOverlay();
   }
 
   let lastPlanSize=null;
@@ -3371,8 +3381,10 @@
       node.setAttribute('height', r.h);
     };
     setRect(el('drawing-clip-rect'), v);
-    // The base drawing, its linework and the paper grid are cut at the crop.
-    setRect(el('underlay-clip-rect'), v);
+    // The base drawing, its linework and the paper grid are cut at the crop;
+    // while the crop is being edited the whole drawing shows, so the frame
+    // the crop leaves out can still be seen and reached.
+    setRect(el('underlay-clip-rect'), cropEditing() ? { x: 0, y: 0, w: width, h: height } : v);
     for (const node of [layers.paperRect, layers.paperGrid]) setRect(node, v);
     layers.paperGrid.style.display = state.background || state.vector ? 'none' : '';
 
@@ -3443,8 +3455,14 @@
   function updateCropReadout() {
     const loaded = Boolean(state.background || state.vector);
     el('underlay-controls').hidden = !loaded;
-    const crop = state.underlay?.crop, node = el('readout-crop');
+    const crop = cropEdit ? cropEdit.rect : state.underlay?.crop, node = el('readout-crop');
+    if (!state.underlay?.crop || !loaded) {
+      el('action-clear-crop').disabled = true;
+    } else if (!el('action-clear-crop').dataset.viewerLock) {
+      el('action-clear-crop').disabled = false;
+    }
     if (!loaded || !crop) node.textContent = '';
+    else if (cropEdit) node.textContent = `Crop x ${crop.x}, y ${crop.y} · ${crop.width} × ${crop.height} px`;
     else if (!appliedCrop()) node.textContent = 'Saved crop lies outside the plan and is not applied.';
     else node.textContent = `Crop x ${crop.x}, y ${crop.y} · ${crop.width} × ${crop.height} px`;
   }
@@ -3776,6 +3794,7 @@
     renderTitleBlock();
     renderHandles();
     renderCalibration();
+    renderCropOverlay();
     updateReadouts();
     updateContextBanner();
     updateScaleBar();
@@ -4743,12 +4762,14 @@
   // the old one means nothing on it; the reference text is the operator's
   // and stays until they change it.
   function forgetCrop() {
+    if (cropEdit) endCropMode();
     if (!state.underlay || !('crop' in state.underlay)) return;
     delete state.underlay.crop;
     if (!Object.keys(state.underlay).length) state.underlay = null;
   }
 
   el('action-clear-plan').addEventListener('click', () => {
+    if (cropEdit) endCropMode();
     state.background = null;
     state.vector = null;
     state.underlay = null;
@@ -4761,6 +4782,211 @@
     render();
     fitToContent();
   });
+
+  /* Crop mode --------------------------------------------------------------
+     The operator marks the drawing area of the supplier's plan, inside its
+     frame and above its title block. The whole drawing shows, the part
+     outside the rectangle under a white veil, so the frame being left out
+     stays visible. Values are whole content units, clamped to the drawing;
+     nothing is applied until the crop is finished. */
+
+  // Handles clockwise from the top left corner, the order Tab visits them;
+  // each names the edges it moves.
+  const CROP_HANDLES = [
+    { id: 'nw', edges: 'lt', name: 'Crop top left' }, { id: 'n', edges: 't', name: 'Crop top edge' },
+    { id: 'ne', edges: 'rt', name: 'Crop top right' }, { id: 'e', edges: 'r', name: 'Crop right edge' },
+    { id: 'se', edges: 'rb', name: 'Crop bottom right' }, { id: 's', edges: 'b', name: 'Crop bottom edge' },
+    { id: 'sw', edges: 'lb', name: 'Crop bottom left' }, { id: 'w', edges: 'l', name: 'Crop left edge' }
+  ];
+  const CROP_HINT = 'Drag the corners or edges to the drawing area. Enter to finish, Esc to cancel.';
+
+  const cropEdges = (r) => ({ l: r.x, t: r.y, r: r.x + r.width, b: r.y + r.height });
+  const cropFromEdges = (e) => ({ x: e.l, y: e.t, width: e.r - e.l, height: e.b - e.t });
+
+  // Moves the named edges, each held inside the drawing and at least the
+  // minimum crop size from the edge opposite it.
+  function moveCropEdges(e, edges, dx, dy) {
+    const { width: W, height: H } = state.content, n = { ...e };
+    if (edges.includes('l')) n.l = clamp(e.l + dx, 0, e.r - CROP_MIN);
+    if (edges.includes('r')) n.r = clamp(e.r + dx, e.l + CROP_MIN, W);
+    if (edges.includes('t')) n.t = clamp(e.t + dy, 0, e.b - CROP_MIN);
+    if (edges.includes('b')) n.b = clamp(e.b + dy, e.t + CROP_MIN, H);
+    return n;
+  }
+
+  // A new rectangle dragged from an anchor, never smaller than the minimum.
+  function spanCrop(a, p) {
+    const { width: W, height: H } = state.content;
+    const axis = (from, to, limit) => {
+      let lo = Math.min(from, to), hi = Math.max(from, to);
+      if (hi - lo < CROP_MIN) {
+        if (to >= from) { hi = Math.min(limit, lo + CROP_MIN); lo = hi - CROP_MIN; }
+        else { lo = Math.max(0, hi - CROP_MIN); hi = lo + CROP_MIN; }
+      }
+      return [lo, hi];
+    };
+    const [l, r] = axis(a.x, p.x, W), [t, b] = axis(a.y, p.y, H);
+    return { l, t, r, b };
+  }
+
+  const snapToContent = (point) => ({
+    x: clamp(Math.round(point.x), 0, state.content.width),
+    y: clamp(Math.round(point.y), 0, state.content.height)
+  });
+
+  // The veil, the outline and the handles. They are built once per crop
+  // session and moved in place, so a handle keeps keyboard focus while it
+  // is nudged. Handles keep a constant size on screen at every zoom.
+  function renderCropOverlay() {
+    const layer = el('layer-crop');
+    if (!cropEdit) { if (layer.firstChild) clear(layer); return; }
+    if (!layer.firstChild) {
+      layer.appendChild(create('path', { fill: '#ffffff', 'fill-opacity': 0.6, 'fill-rule': 'evenodd', 'data-crop': 'mask' }));
+      layer.appendChild(create('rect', {
+        fill: 'none', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke', style: 'stroke:var(--accent)', 'data-crop': 'outline'
+      }));
+      for (const handle of CROP_HANDLES) {
+        const node = create('rect', {
+          tabindex: '0', role: 'button', 'aria-label': handle.name, 'data-crop-handle': handle.id,
+          style: 'fill:var(--accent);stroke:#101010;cursor:move', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke'
+        });
+        layer.appendChild(node);
+      }
+    }
+    const { width: W, height: H } = state.content, r = cropEdit.rect, e = cropEdges(r);
+    layer.querySelector('[data-crop="mask"]').setAttribute('d', `M0 0H${W}V${H}H0Z M${e.l} ${e.t}H${e.r}V${e.b}H${e.l}Z`);
+    const outline = layer.querySelector('[data-crop="outline"]');
+    for (const [key, value] of Object.entries({ x: r.x, y: r.y, width: r.width, height: r.height })) outline.setAttribute(key, value);
+    const size = 10 / state.view.k;
+    for (const handle of CROP_HANDLES) {
+      const node = layer.querySelector(`[data-crop-handle="${handle.id}"]`);
+      const x = handle.edges.includes('l') ? e.l : handle.edges.includes('r') ? e.r : (e.l + e.r) / 2;
+      const y = handle.edges.includes('t') ? e.t : handle.edges.includes('b') ? e.b : (e.t + e.b) / 2;
+      node.setAttribute('x', x - size / 2);
+      node.setAttribute('y', y - size / 2);
+      node.setAttribute('width', size);
+      node.setAttribute('height', size);
+    }
+  }
+
+  function startCropMode() {
+    if (!(state.background || state.vector) || cropEdit) return;
+    setMode('select');
+    const crop = appliedCrop();
+    cropEdit = { rect: crop ? { x: crop.x, y: crop.y, width: crop.width, height: crop.height } : { x: 0, y: 0, width: state.content.width, height: state.content.height }, gesture: null };
+    el('action-crop-plan').textContent = 'Finish crop';
+    el('action-crop-plan').setAttribute('aria-pressed', 'true');
+    render();
+    showHint(CROP_HINT);
+  }
+
+  // Leaves crop mode without touching the project.
+  function endCropMode() {
+    cropEdit = null;
+    el('action-crop-plan').textContent = 'Crop plan';
+    el('action-crop-plan').setAttribute('aria-pressed', 'false');
+    renderCropOverlay();
+    if (el('hint').textContent === CROP_HINT) hideHint();
+  }
+
+  // Applies the edited crop through the ordinary change path, so it is
+  // autosaved and marks a shared project as changed. An unchanged crop is
+  // left exactly as it was loaded.
+  function finishCropMode() {
+    if (!cropEdit) return;
+    const r = cropEdit.rect, old = state.underlay?.crop;
+    endCropMode();
+    const same = old && old.x === r.x && old.y === r.y && old.width === r.width && old.height === r.height;
+    if (!same) {
+      const crop = { x: r.x, y: r.y, width: r.width, height: r.height };
+      if (state.underlay) state.underlay.crop = crop;
+      else state.underlay = { crop };
+    }
+    render();
+  }
+
+  function cancelCropMode() {
+    if (!cropEdit) return;
+    endCropMode();
+    render();
+  }
+
+  function setCropRect(edges) {
+    cropEdit.rect = cropFromEdges(edges);
+    renderCropOverlay();
+    updateCropReadout();
+  }
+
+  el('action-crop-plan').addEventListener('click', () => (cropEdit ? finishCropMode() : startCropMode()));
+  el('action-clear-crop').addEventListener('click', () => {
+    if (cropEdit) endCropMode();
+    forgetCrop();
+    render();
+  });
+
+  // Crop mode owns the primary button on the plan: a handle resizes, the
+  // inside moves the rectangle, anywhere else draws a new one. Panning with
+  // the middle button or held space still works.
+  svg.addEventListener('pointerdown', (event) => {
+    if (!cropEdit || event.button !== 0 || spaceHeld || touches.size > 1) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const point = snapToContent(eventToWorld(event)), start = cropEdges(cropEdit.rect);
+    const handle = CROP_HANDLES.find((h) => h.id === event.target.closest?.('[data-crop-handle]')?.dataset.cropHandle);
+    const within = point.x > start.l && point.x < start.r && point.y > start.t && point.y < start.b;
+    cropEdit.gesture = { kind: handle ? 'resize' : within ? 'move' : 'draw', edges: handle?.edges, start, origin: point, moved: false };
+    try { svg.setPointerCapture(event.pointerId); } catch {}
+  }, { capture: true });
+
+  svg.addEventListener('pointermove', (event) => {
+    const gesture = cropEdit?.gesture;
+    if (!gesture) return;
+    event.stopImmediatePropagation();
+    const point = snapToContent(eventToWorld(event)), dx = point.x - gesture.origin.x, dy = point.y - gesture.origin.y;
+    if (dx || dy) gesture.moved = true;
+    const { width: W, height: H } = state.content, e = gesture.start;
+    if (gesture.kind === 'resize') setCropRect(moveCropEdges(e, gesture.edges, dx, dy));
+    else if (gesture.kind === 'move') {
+      const mx = clamp(dx, -e.l, W - e.r), my = clamp(dy, -e.t, H - e.b);
+      setCropRect({ l: e.l + mx, t: e.t + my, r: e.r + mx, b: e.b + my });
+    } else setCropRect(spanCrop(gesture.origin, point));
+  }, { capture: true });
+
+  function endCropGesture(event) {
+    const gesture = cropEdit?.gesture;
+    if (!gesture) return;
+    event.stopImmediatePropagation();
+    cropEdit.gesture = null;
+    // A click without a drag outside the rectangle draws nothing.
+    if (gesture.kind === 'draw' && !gesture.moved) setCropRect(gesture.start);
+  }
+  svg.addEventListener('pointerup', endCropGesture, { capture: true });
+  svg.addEventListener('pointercancel', endCropGesture, { capture: true });
+
+  // Keys in crop mode: Tab cycles the handles, the arrows move the focused
+  // handle one unit (ten with Shift), Enter finishes and Esc cancels. They
+  // are taken before the plan's own keys, which would otherwise step the
+  // camera selection or nudge a position.
+  window.addEventListener('keydown', (event) => {
+    if (!cropEdit || event.target.matches?.('input, select, textarea')) return;
+    const handles = [...el('layer-crop').querySelectorAll('[data-crop-handle]')];
+    const focused = handles.indexOf(document.activeElement);
+    const step = event.shiftKey ? 10 : 1;
+    const arrows = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (event.key === 'Enter') finishCropMode();
+    else if (event.key === 'Escape') cancelCropMode();
+    else if (event.key === 'Tab') {
+      const next = focused === -1 ? (event.shiftKey ? handles.length - 1 : 0) : (focused + (event.shiftKey ? -1 : 1) + handles.length) % handles.length;
+      handles[next]?.focus();
+    } else if (event.key in arrows) {
+      if (focused !== -1) {
+        const [dx, dy] = arrows[event.key];
+        setCropRect(moveCropEdges(cropEdges(cropEdit.rect), CROP_HANDLES[focused].edges, dx, dy));
+      }
+    } else return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
 
   /* DXF import -------------------------------------------------------------
      A venue plan arrives as CAD more often than as a picture, and CAD carries
@@ -5208,6 +5434,9 @@
   /* Output --------------------------------------------------------------- */
 
   function buildExportSvg() {
+    // An export is of the sheet as it will stand, so a crop being edited is
+    // finished first.
+    if (cropEdit) finishCropMode();
     const clone = svg.cloneNode(true);
     clone.setAttribute('xmlns', SVG_NS);
     // The trimmed sheet at its true size, with one user unit to the
@@ -5241,6 +5470,7 @@
         if (node) plan.appendChild(node);
       }
     }
+    for (const node of clone.querySelectorAll('[data-editor-only]')) node.remove();
     const omitted = ['layer-handles', 'layer-calibration'];
     if (!Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) omitted.push('layer-dimensions', 'layer-scalebar');
     for (const id of omitted) {
@@ -5503,6 +5733,7 @@
     // loaded in this session, so the sheet is kept and the coordinates are
     // rescaled to preserve the spacing between positions.
     if(!fromLive){stopLive();state.sharedContext=null;state.privateContextLoaded=false;}
+    if (cropEdit) endCropMode();
     const carriesPlan = Boolean(project.background || project.vector);
     const sourceScale = Number(project.pxPerMetre || state.pxPerMetre);
     if (!Number.isFinite(sourceScale) || sourceScale <= 0 || !Array.isArray(project.cameras) || !project.content || ![project.content.width, project.content.height].every(v=>Number.isFinite(v)&&v>0)) throw new Error('Invalid project dimensions, scale or camera list');
@@ -6126,7 +6357,7 @@
     }catch{ownerSession=false;if(state.live){state.live.role='viewer';updateLiveStatus()}el('owner-status').textContent='Could not verify the editor session. Try again.'}
     finally{ownerChecking=false}
   }
-  const editableSelector='.panel input,.panel select,.panel textarea,#mount-palette button,#mode-calibrate,#mode-measure,#action-renumber,#action-duplicate,#action-delete,#action-draw-path,#action-clear-path,#action-alternate,#action-detach-chain,#action-load-plan,#action-clear-plan,#action-load-logo,#action-clear-logo,#action-confirm-scale,#action-apply-ratio,#action-clear-dimensions,#previs-floor,#previs-tilt,#previs-roll,#previs-pan,#previs-focal,#previs-aspect,#previs-wide,#previs-tele,#previs-load,#previs-remove,#previs-rx,#previs-ry,#previs-rz,#previs-rotation,#previs-ma,#previs-mb,#previs-pa,#previs-pb,#previs-fit,#previs-registration';
+  const editableSelector='.panel input,.panel select,.panel textarea,#mount-palette button,#mode-calibrate,#mode-measure,#action-renumber,#action-duplicate,#action-delete,#action-draw-path,#action-clear-path,#action-alternate,#action-detach-chain,#action-load-plan,#action-clear-plan,#action-crop-plan,#action-clear-crop,#action-load-logo,#action-clear-logo,#action-confirm-scale,#action-apply-ratio,#action-clear-dimensions,#previs-floor,#previs-tilt,#previs-roll,#previs-pan,#previs-focal,#previs-aspect,#previs-wide,#previs-tele,#previs-load,#previs-remove,#previs-rx,#previs-ry,#previs-rz,#previs-rotation,#previs-ma,#previs-mb,#previs-pa,#previs-pb,#previs-fit,#previs-registration';
   const viewAllowed=new Set(['option-monochrome','option-envelopes','file-project']);
   function applyViewerControls(){
     const locked=isPublicViewer();
