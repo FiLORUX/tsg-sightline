@@ -3280,12 +3280,39 @@
         'Check the extent against the source drawing; an inferred unit is not evidence.';
     }
 
-    const plot = outputPlot();
-    el('readout-plot').textContent = plot
+    updatePlotReadout();
+  }
+
+  // The output panel states how the sheet prints and warns, in bold, about
+  // anything a print shop would send back: a scale that does not fit the
+  // paper, a raster base drawing below 300 ppi at print size, and title
+  // block text that had to be cut.
+  function updatePlotReadout() {
+    const layout = sheetLayout(), plot = layout.trusted ? layout : null, warnings = [];
+    const node = el('readout-plot');
+    node.textContent = plot
       ? `Prints at 1:${plot.ratio} on ${plot.paper} ${plot.landscape ? 'landscape' : 'portrait'}, ` +
         `${format(plot.W, 0)} by ${format(plot.H, 0)} mm` +
         (plot.fits ? '.' : '. Too large for the paper: choose a smaller scale or a larger sheet.')
       : 'DRAFT / NOT TO SCALE. Confirm the scale to export dimensions and a stated ratio.';
+    if (plot && !plot.fits) {
+      const paper = smallestPaperFor(plot.ratio);
+      warnings.push(paper
+        ? `Does not fit ${plot.paper} at 1:${plot.ratio}; smallest sheet that fits: ${paper}.`
+        : `Does not fit ${plot.paper} at 1:${plot.ratio}; no A-format sheet holds it at this scale.`);
+    }
+    if (state.background && state.background.width > 0) {
+      // Effective resolution of the raster where it lands on the paper.
+      const ppi = state.background.width / (layout.drawing.w / 25.4);
+      if (ppi < 300) warnings.push(`Base drawing prints at ${format(ppi, 0)} ppi at this scale; 300 ppi or a vector drawing is needed for a sharp print.`);
+    }
+    for (const field of sheetOverflow) warnings.push(`${field} does not fit its title block field at 1.8 mm lettering and is cut short on the sheet.`);
+    for (const text of warnings) {
+      node.appendChild(document.createElement('br'));
+      const strong = document.createElement('strong');
+      strong.textContent = text;
+      node.appendChild(strong);
+    }
   }
 
   const selected = () => state.cameras.find((item) => item.id === state.selectedId);
@@ -4424,6 +4451,7 @@
   for (const id of ['meta-production', 'meta-venue', 'meta-date', 'meta-revision', 'meta-author']) {
     el(id).addEventListener('input', () => {
       renderTitleBlock();
+      updatePlotReadout();
       scheduleAutosave();
     });
   }
