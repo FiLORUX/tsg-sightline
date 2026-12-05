@@ -3197,21 +3197,51 @@
     '\u2026': { advance: 20, strokes: [-1, 5, 11].map((dx) => HERSHEY_DOT.map(([x, y]) => [x + dx, y])) },
     '0': { advance: 20, strokes: HERSHEY_ROMANS.glyphs['0'].strokes.map((s) => s.map(([x, y]) => [10 + (x - 10) * 0.8, y])) }
   });
-  // Letters of the Nordic and German alphabets that Unicode does not
-  // decompose into a base letter and an accent, so neither the Hershey set
-  // nor the accent composition below can letter them: each is composed from
-  // Hershey strokes in the same units, deterministically. The slashed O and
-  // o are the Hershey O and o crossed by one stroke from below the baseline
-  // on the left to above the letter on the right. The ligatures AE and ae
-  // join the two Hershey letters: the A's left leg and crossbar meet the E
-  // at its stem, and the a's stem is the start of the e's bar, with e moved
-  // 12 units right. The sharp s is one stem rising into two bowls, the
-  // upper one closing at the waist. Lettering them as O, ae or ss would
-  // silently change an operator's title, and a question mark would misstate
-  // it, so they are drawn as the letters they are.
+  // Latin-1 letters that the accent composition below cannot letter,
+  // because Unicode does not decompose them into a base letter and an
+  // accent, or because their mark hangs below the letter rather than above
+  // it: each is composed from Hershey strokes in the same units,
+  // deterministically. The slashed O and o are the Hershey O and o crossed
+  // by one stroke from below the baseline on the left to above the letter
+  // on the right. The ligatures AE and ae join the two Hershey letters: the
+  // A's left leg and crossbar meet the E at its stem, and the a's stem is
+  // the start of the e's bar, with e moved 12 units right. The sharp s is
+  // one stem rising into two bowls, the upper one closing at the waist. The
+  // cedilla of Ç and ç is one hooked stroke from the foot of the bowl,
+  // right of its centre, down and closing to the left; it stays inside the
+  // descender (7 units), so it never reaches lettering on the line below.
+  // Eth (Ð) is the D with a bar through its stem at the E's mid-bar height;
+  // its small form (ð) is the o with an ascender curving left over the bowl
+  // and a rising bar across it. Thorn (Þ) is a full stem with the P's bowl
+  // lowered 5 units, so the bowl stands centred on the capital height; the
+  // small thorn (þ) is a stem from ascender to descender with the p's bowl.
+  // The micro sign is the u with its left stem carried down to the
+  // descender. The ordinal indicators ª and º are the a and the o at 0.6 of
+  // their size, raised so their ink tops the capital height, over a short
+  // rule. Lettering any of them as a substitute spelling would silently
+  // change an operator's title, and a question mark would misstate it, so
+  // they are drawn as the letters they are.
   const HERSHEY_COMPOSED = (() => {
     const g = HERSHEY_ROMANS.glyphs, shift = (strokes, dx) => strokes.map((s) => s.map(([x, y]) => [x + dx, y]));
+    const lower = (stroke, dy) => stroke.map(([x, y]) => [x, y + dy]);
+    // An ordinal indicator: the letter at 0.6 about its origin, raised 12.6
+    // units so its ink runs from the capital height (-21) to -12.6, with a
+    // rule at -10.5 under the reduced ink, as wide as it.
+    const ordinal = (letter) => {
+      const strokes = letter.strokes.map((st) => st.map(([x, y]) => [Number((x * 0.6).toFixed(6)), Number((y * 0.6 - 12.6).toFixed(6))]));
+      const xs = strokes.flat().map(([x]) => x);
+      return { advance: 13, strokes: [...strokes, [[Math.min(...xs), -10.5], [Math.max(...xs), -10.5]]] };
+    };
     return Object.freeze({
+      '\u00c7': { advance: g.C.advance, strokes: [...g.C.strokes, [[11, 0], [11, 2], [13, 3], [13, 5], [11, 6], [9, 6]]] },
+      '\u00e7': { advance: g.c.advance, strokes: [...g.c.strokes, [[10, 0], [10, 2], [12, 3], [12, 5], [10, 6], [8, 6]]] },
+      '\u00d0': { advance: g.D.advance, strokes: [...g.D.strokes, [[1, -11], [10, -11]]] },
+      '\u00f0': { advance: 19, strokes: [...g.o.strokes, [[16, -8], [15, -12], [13, -16], [10, -19], [7, -21]], [[8, -16], [14, -20]]] },
+      '\u00de': { advance: 21, strokes: [[[4, -21], [4, 0]], lower(g.P.strokes[1], 5)] },
+      '\u00fe': { advance: 19, strokes: [[[4, -21], [4, 7]], g.p.strokes[1]] },
+      '\u00b5': { advance: g.u.advance, strokes: [...g.u.strokes, [[4, -4], [4, 7]]] },
+      '\u00aa': ordinal(g.a),
+      '\u00ba': ordinal(g.o),
       '\u00d8': { advance: g.O.advance, strokes: [...g.O.strokes, [[3, 1], [19, -22]]] },
       '\u00f8': { advance: g.o.advance, strokes: [...g.o.strokes, [[2, 1], [17, -15]]] },
       '\u00c6': { advance: 26, strokes: [[[1, 0], [10, -21]], [[4, -7], [10, -7]], [[10, -21], [10, 0]],
@@ -3230,21 +3260,34 @@
   });
 
   // Accented letters the data does not carry are composed the way it
-  // composes ä, Ä, é, É, å and Å: the base letter with the accent those
-  // glyphs draw, taken from them in the font's own units and centred over
-  // the base letter's ink, at the height they use for a small or a capital
-  // letter. The i loses its dot under an accent. Only the diaeresis, the
-  // acute and the ring are drawn in the data, so only they are composed
-  // (ü, Ü, ë, á, Ý, ÿ and the like); a letter with any other accent (è, ñ,
-  // ç, ô) is lettered as a question mark and named in the output panel,
-  // because dropping its accent would silently respell the text.
+  // composes ä, Ä, é, É, å and Å: the base letter with its accent centred
+  // over the base letter's ink, unrounded, at the height those glyphs use
+  // for a small or a capital letter. The i loses its dot under an accent.
+  // The diaeresis, the acute and the ring are taken from those glyphs in
+  // the font's own units (ü, Ü, ë, á, Ý, ÿ and the like). Simplex Hershey
+  // has no grave, circumflex or tilde at this weight (the occidental set
+  // draws them only double-lined, at complex weight: Hershey 2249, 2247
+  // and 2246), so each is drawn as one stroke at the data's acute size, in
+  // the small letter's zone, y -22 to -18: the grave is the data's acute
+  // mirrored, as 2249 mirrors 2248; the circumflex is a primitive caret 6
+  // units wide; the tilde is the wave of 2246's first stroke, reduced to
+  // the zone. A capital takes the same strokes 7 units higher, where the
+  // data sets its own capital accents. That letters à, Ê, ñ, Õ, Ì and every
+  // other Latin-1 letter with one of these accents.
+  // A letter with any other accent is lettered as a question mark and named
+  // in the output panel, because dropping its accent would silently respell
+  // the text.
   const ACCENTS = (() => {
     const g = HERSHEY_ROMANS.glyphs;
     const mark = (accented, base) => accented.strokes.slice(base.strokes.length);
+    const drawn = (small) => ({ small, capital: small.map((s) => s.map(([x, y]) => [x, y - 7])) });
     return Object.freeze({
       '\u0308': { small: mark(g['\u00e4'], g.a), capital: mark(g['\u00c4'], g.A) },
       '\u0301': { small: mark(g['\u00e9'], g.e), capital: mark(g['\u00c9'], g.E) },
-      '\u030a': { small: mark(g['\u00e5'], g.a), capital: mark(g['\u00c5'], g.A) }
+      '\u030a': { small: mark(g['\u00e5'], g.a), capital: mark(g['\u00c5'], g.A) },
+      '\u0300': drawn([[[-2, -22], [1, -18]]]),
+      '\u0302': drawn([[[-3, -18], [0, -21], [3, -18]]]),
+      '\u0303': drawn([[[-4, -19], [-3, -21], [-2, -22], [-1, -22], [1, -19], [2, -19], [3, -20], [4, -22]]])
     });
   })();
   const accentedGlyphs = new Map();

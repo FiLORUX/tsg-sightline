@@ -209,11 +209,14 @@ the data. As that notice requires:
 The hyphen, caret, apostrophe, ellipsis and word space are redrawn for
 drawings, the zero is narrowed to 80 % about its centre so it stands apart
 from the capital O, and Å, å, Ä, ä, Ö, ö, É and é are composed from Hershey
-primitives. Ø, ø, Æ, æ and ß, which Unicode does not decompose, are composed
-in the font's units from the O, o, A, E, a and e strokes and a drawn sharp s,
-so they are lettered as themselves rather than as a substitute spelling.
-Other letters with a diaeresis, an acute or a ring (Ü, ü, Ë, á, Ý and the
-like) are composed from the base letter and the accent those glyphs draw; a
-letter with any other accent is lettered as a question mark and named in the
-output panel rather than respelt without it. `index.html` describes each
-change.
+primitives. Ø, ø, Æ, æ, ß, Ç, ç, Ð, ð, Þ, þ, µ, ª and º, which Unicode does
+not decompose or which carry their mark below the letter, are composed in the
+font's units from the Hershey letters and drawn strokes, so they are lettered
+as themselves rather than as a substitute spelling. Other letters with a
+diaeresis, an acute, a ring, a grave, a circumflex or a tilde (Ü, á, À, Ê, ñ,
+Õ, Ì and the like) are composed from the base letter and its accent: the
+first three as the data draws them, the other three as single strokes of the
+same size, since Simplex Hershey has none. With that, every letter of
+Latin-1 is lettered as itself; a character with no glyph (Ω, ¿, ÷) is
+lettered as a question mark and named in the output panel rather than
+dropped. `index.html` describes each change.

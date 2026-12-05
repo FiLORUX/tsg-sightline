@@ -103,7 +103,65 @@ for (const ch of latin1) {
   if (glyph === HERSHEY_ROMANS.glyphs['?']) reported.push(ch);
 }
 assert.deepEqual(plain(context.sheetMissing), reported, 'every Latin-1 letter lettered as a question mark is named');
-assert.deepEqual(reported.join(''), 'ÀÂÃÇÈÊÌÎÑÒÔÕÙÛàâãçèêìîñòôõùû', 'grave, circumflex, tilde and cedilla letters are named, not respelt');
+assert.deepEqual(reported.join(''), '', 'no Latin-1 letter with an accent is a question mark');
+// Every letter of Latin-1, the ordinal indicators and the micro sign
+// included, is lettered as itself, and nothing is named as missing.
+const letters = [...latin1, '\u00aa', '\u00b5', '\u00ba'];
+for (const ch of letters) assert.notEqual(letterGlyph(ch), HERSHEY_ROMANS.glyphs['?'], ch + ' is not a question mark');
+assert.deepEqual(plain(context.sheetMissing), [], 'no Latin-1 letter named as missing');
+// Grave, circumflex and tilde: the base letter (the i without its dot)
+// with the drawn mark centred over its ink, unrounded; a capital's mark
+// stands 7 units higher than a small letter's.
+const GRAVE = [[[-2, -22], [1, -18]]], CIRCUMFLEX = [[[-3, -18], [0, -21], [3, -18]]];
+const TILDE = [[[-4, -19], [-3, -21], [-2, -22], [-1, -22], [1, -19], [2, -19], [3, -20], [4, -22]]];
+const raised = (mark) => mark.map((st) => st.map(([x, y]) => [x, y - 7]));
+composedAs('è', 'e', plain(font.glyphs.e.strokes), GRAVE);
+composedAs('Ê', 'E', plain(font.glyphs.E.strokes), raised(CIRCUMFLEX));
+composedAs('ñ', 'n', plain(font.glyphs.n.strokes), TILDE);
+composedAs('Õ', 'O', plain(font.glyphs.O.strokes), raised(TILDE));
+composedAs('Ì', 'I', plain(font.glyphs.I.strokes), raised(GRAVE));
+composedAs('î', 'i', plain(font.glyphs.i.strokes.slice(1)), CIRCUMFLEX);
+const markTop = (ch, base) => Math.min(...plain(letterGlyph(ch).strokes).slice(base.strokes.length).flat().map(([, y]) => y));
+near(markTop('È', font.glyphs.E) - markTop('è', font.glyphs.e), -7, 'a capital\'s grave 7 units above a small letter\'s');
+near(markTop('Ñ', font.glyphs.N) - markTop('ñ', font.glyphs.n), -7, 'a capital\'s tilde 7 units above a small letter\'s');
+// The composed letters, stroke for stroke.
+const G = font.glyphs;
+for (const [ch, advance, strokes] of [
+  ['Ç', G.C.advance, [...G.C.strokes, [[11, 0], [11, 2], [13, 3], [13, 5], [11, 6], [9, 6]]]],
+  ['ç', G.c.advance, [...G.c.strokes, [[10, 0], [10, 2], [12, 3], [12, 5], [10, 6], [8, 6]]]],
+  ['Ð', G.D.advance, [...G.D.strokes, [[1, -11], [10, -11]]]],
+  ['Þ', 21, [[[4, -21], [4, 0]], G.P.strokes[1].map(([x, y]) => [x, y + 5])]],
+  ['þ', 19, [[[4, -21], [4, 7]], G.p.strokes[1]]],
+  ['ð', 19, [...G.o.strokes, [[16, -8], [15, -12], [13, -16], [10, -19], [7, -21]], [[8, -16], [14, -20]]]],
+  ['µ', G.u.advance, [...G.u.strokes, [[4, -4], [4, 7]]]]
+]) {
+  assert.equal(letterGlyph(ch).advance, advance, ch + ' advance');
+  assert.deepEqual(plain(letterGlyph(ch).strokes), strokes, ch + ' drawn as composed');
+}
+// The ordinal indicators: the a and the o at 0.6, their ink from the
+// capital height to -12.6, over a rule at -10.5 as wide as the ink.
+for (const [ch, base] of [['ª', 'a'], ['º', 'o']]) {
+  const glyph = plain(letterGlyph(ch)), letter = glyph.strokes.slice(0, -1), rule = glyph.strokes.at(-1);
+  const ys = letter.flat().map(([, y]) => y), xs = letter.flat().map(([x]) => x);
+  assert.equal(glyph.advance, 13, ch + ' advance');
+  assert.equal(letter.length, G[base].strokes.length, ch + ' is the ' + base + ' reduced');
+  near(Math.min(...ys), -21, ch + ' ink tops the capital height');
+  near(Math.max(...ys), -12.6, ch + ' ink ends at -12.6');
+  assert.deepEqual(rule, [[Math.min(...xs), -10.5], [Math.max(...xs), -10.5]], ch + ' rule under the reduced ink');
+}
+// No mark rises above the data's own accent height, and no cedilla falls
+// below the descender.
+for (const ch of letters) {
+  const ys = letterGlyph(ch).strokes.flat().map(([, y]) => y);
+  assert.ok(Math.min(...ys) >= font.metrics.diacriticTop, ch + ' within the accent height');
+}
+for (const ch of ['Ç', 'ç']) assert.ok(Math.max(...letterGlyph(ch).strokes.flat().map(([, y]) => y)) <= font.metrics.descender, ch + ' cedilla within the descender');
+near(measureText('ÀÇÐÑÞàçðñþ', 3.5), measureText('ÀÇÐÑÞàçðñþ', 3.5), 'Latin-1 letters measured deterministically');
+assert.equal(letteringPath('ÀÇÐÑÞàçðñþ', 3, 9, 3.5), letteringPath('ÀÇÐÑÞàçðñþ', 3, 9, 3.5), 'Latin-1 letters drawn deterministically');
+assert.deepEqual(plain(context.sheetMissing), [], 'the composed Latin-1 letters are not recorded as missing');
+// A character with no glyph is still a question mark and is named.
+for (const ch of ['Ω', '¿']) assert.equal(letterGlyph(ch), HERSHEY_ROMANS.glyphs['?'], ch + ' lettered as a question mark');
+assert.deepEqual(plain(context.sheetMissing), ['Ω', '¿'], 'characters without a glyph are named');
 context.sheetMissing.length = 0;
 // Ø, ø, Æ, æ and ß do not decompose under NFD ('ø'.normalize('NFD') is
 // still ø), so they are composed glyphs, never a question mark and never
