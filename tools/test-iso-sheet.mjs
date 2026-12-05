@@ -45,8 +45,8 @@ const url = `http://127.0.0.1:${server.address().port}/sightline/`;
 const browser = await chromium.launch({ args: ['--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errors = [];
 
-async function open() {
-  const context = await browser.newContext({ viewport: { width: 1600, height: 1100 }, acceptDownloads: true });
+async function open(viewport = { width: 1600, height: 1100 }) {
+  const context = await browser.newContext({ viewport, acceptDownloads: true });
   await context.addInitScript(() => {
     Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined });
     Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: undefined });
@@ -94,7 +94,12 @@ const sheet = (page) => page.evaluate(() => {
     trims: layer.querySelectorAll('[data-sheet="trim"]').length,
     size: layer.querySelector('[data-sheet="size"]')?.textContent,
     gridLabels: [...layer.querySelectorAll('[data-sheet="grid"] text')].map((n) => n.textContent),
-    gridHeight: +layer.querySelector('[data-sheet="grid"] text').getAttribute('font-size') * 0.7,
+    // Capital height of the font the stack resolves to, measured as the page does.
+    gridHeight: +layer.querySelector('[data-sheet="grid"] text').getAttribute('font-size') * (() => {
+      const c = document.createElement('canvas').getContext('2d');
+      c.font = '500 100px ' + layer.querySelector('[data-sheet="grid"] text').getAttribute('font-family');
+      return c.measureText('H').actualBoundingBoxAscent / 100;
+    })(),
     nonScaling: furniture.some((n) => n.querySelector('[vector-effect]')),
     transparent: furniture.some((n) => n.querySelector('[fill-opacity],[stroke-opacity],[opacity]')),
     logoPaths: [...document.querySelectorAll('#layer-titleblock [data-sheet="works-logo"] path')].map((n) => n.getAttribute('d')),
@@ -232,6 +237,35 @@ try {
   assert.equal(JSON.parse(await download(legacy, 'action-save-project')).sheet.ratio, '500');
 
   await legacy.context().close();
+
+  // The title block is laid out the same at every window size and zoom: its
+  // text is measured in the font's own units, not as hinted on screen. A
+  // long title makes the step-down and the cut visible in the comparison.
+  const lettering = (page) => page.evaluate(() => [...document.querySelectorAll('#layer-titleblock text, #layer-scalebar text')]
+    .map((n) => [n.textContent, n.getAttribute('font-size'), n.getAttribute('x'), n.getAttribute('y')]));
+  const long = project({ meta: { production: 'Synthetic arena with a deliberately long production title for the block',
+    venue: 'Synthetic venue', date: '2026-01-31', revision: 'T1 · a revision note longer than its field', author: 'Test' } });
+  const wide = await open({ width: 1600, height: 1100 });
+  await load(wide, long);
+  const reference = await lettering(wide);
+  await wide.context().close();
+  const narrow = await open({ width: 700, height: 900 });
+  await load(narrow, long);
+  assert.deepEqual(await lettering(narrow), reference, 'title block identical in a narrow window');
+  const before = await narrow.locator('#viewport').getAttribute('transform');
+  await narrow.locator('#plan').evaluate((plan) => {
+    const r = plan.getBoundingClientRect();
+    // Far out, where a millimetre of paper is a small fraction of a pixel and
+    // on-screen hinting distorts measured widths the most.
+    for (let i = 0; i < 12; i += 1) {
+      plan.dispatchEvent(new WheelEvent('wheel', { deltaY: 400, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, bubbles: true, cancelable: true }));
+    }
+  });
+  assert.notEqual(await narrow.locator('#viewport').getAttribute('transform'), before, 'the editor zoomed out');
+  // Any edit to the title block lays it out again at the new zoom.
+  await narrow.locator('#meta-date').evaluate((n) => n.dispatchEvent(new Event('input')));
+  assert.deepEqual(await lettering(narrow), reference, 'title block identical after zooming out');
+  await narrow.context().close();
 
   // An untrusted scale: no ratio, no scale bar, DRAFT in the Scale field, on
   // A4 portrait. A file without a base drawing keeps one already open, so

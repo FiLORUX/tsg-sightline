@@ -1504,9 +1504,9 @@
     // The centring marks reach 10 mm inside the frame, so the drawing keeps
     // that clearance from it, and 5 mm from the title block and the panel.
     clear: 10, gap: 5,
-    // Capital height over font size for the monospace stack. The sheet keeps
-    // the application's typeface; 0.7 is the middle of the stack's fonts
-    // (SF Mono, Menlo, Consolas, DejaVu Sans Mono lie between 0.64 and 0.73).
+    // Capital height over font size, the fallback when the resolved font
+    // cannot be measured: 0.7 is the middle of the stack's fonts (SF Mono,
+    // Menlo, Consolas, DejaVu Sans Mono lie between 0.64 and 0.73).
     cap: 0.7,
     // Advance width over font size, the fallback when text cannot be measured.
     advance: 0.6
@@ -2933,12 +2933,51 @@
     }));
   }
 
+  // Sheet lettering is measured on a canvas at a fixed 100 px, never on the
+  // rendered SVG. getComputedTextLength() measures with the font hinted at
+  // the on-screen size of a millimetre, so the same title measured 96 mm in
+  // a wide window and 80 mm in a narrow one; which text stepped down or was
+  // cut then depended on the editor's zoom, and the exports inherited it.
+  // The canvas resolves the same font stack the SVG text uses and returns
+  // its design widths, so the layout is the same at every zoom and in every
+  // output. The capital height comes from the same font, because ISO 3098
+  // heights are capital heights and the stack's fonts differ by up to 13 %.
+  const sheetMetrics = { context: undefined, cap: null, widths: new Map() };
+
+  function measureContext() {
+    if (sheetMetrics.context === undefined) {
+      try { sheetMetrics.context = document.createElement('canvas').getContext('2d'); } catch { sheetMetrics.context = null; }
+    }
+    return sheetMetrics.context;
+  }
+
+  // Capital height over font size of the font the stack resolves to here.
+  function sheetCap() {
+    if (sheetMetrics.cap !== null) return sheetMetrics.cap;
+    const context = measureContext();
+    let cap = SHEET.cap;
+    if (context) {
+      context.font = `500 100px ${SHEET_FONT}`;
+      const measured = context.measureText('H').actualBoundingBoxAscent / 100;
+      // Outside this range the measurement is not a capital height.
+      if (measured > 0.5 && measured < 0.9) cap = measured;
+    }
+    sheetMetrics.cap = cap;
+    return cap;
+  }
+
   function textWidth(node) {
-    let length = 0;
-    try { length = node.getComputedTextLength(); } catch { length = 0; }
-    // An unrendered page measures nothing; the monospace advance is then a
-    // close and deterministic estimate.
-    return length > 0 ? length : node.textContent.length * SHEET.advance * Number(node.getAttribute('font-size'));
+    const text = node.textContent, size = Number(node.getAttribute('font-size'));
+    const weight = node.getAttribute('font-weight') || 500, context = measureContext();
+    if (!context) return text.length * SHEET.advance * size;
+    const key = weight + '|' + text;
+    let width = sheetMetrics.widths.get(key);
+    if (width === undefined) {
+      context.font = `${weight} 100px ${SHEET_FONT}`;
+      width = context.measureText(text).width / 100;
+      sheetMetrics.widths.set(key, width);
+    }
+    return width * size;
   }
 
   // Lettering at an ISO 3098 height. Given a width, the text steps down the
@@ -2952,7 +2991,7 @@
     node.textContent = text;
     const steps = LETTERING.filter((h) => h <= height && h >= min).reverse();
     for (const h of steps.length ? steps : [height]) {
-      node.setAttribute('font-size', h / SHEET.cap);
+      node.setAttribute('font-size', h / sheetCap());
       if (textWidth(node) <= width) return node;
     }
     let cut = text;
@@ -3141,7 +3180,7 @@
       { weight: 700, width: 107.6, field: 'Title' });
     // The supplementary title stays one nominal height below the title, so a
     // long title that had to step down still leads the field.
-    const titleHeight = Number(title.getAttribute('font-size')) * SHEET.cap;
+    const titleHeight = Number(title.getAttribute('font-size')) * sheetCap();
     const below = LETTERING.filter((h) => h < titleHeight - 1e-6).at(-1) || LETTERING[0];
     sheetText(block, el('meta-venue').value.trim() || 'Venue', b.x + owner + 1.2, b.y + 33.8, Math.min(3.5, below),
       { width: 107.6, field: 'Supplementary title' });
