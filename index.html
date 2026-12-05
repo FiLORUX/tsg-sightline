@@ -294,7 +294,10 @@
      previous drawing's points are picked the new drawing is faded under it;
      while the new drawing's are picked the positions, still standing on the
      previous drawing, are faded instead. */
-  .align-bar { flex-wrap: wrap; max-width: min(720px, calc(100% - 32px)); z-index: 3; }
+  .align-bar { flex-wrap: wrap; max-width: min(720px, calc(100% - 32px)); z-index: 3; bottom: 84px; }
+  /* The previous drawing is multiplied over the new one, so its paper
+     drops out and only its linework shows, darker where the two agree. */
+  #align-previous { mix-blend-mode: multiply; }
   #plan[data-align="old"] #layer-background, #plan[data-align="old"] #layer-vector { opacity: 0.25; }
   #plan[data-align="new"] #layer-cones, #plan[data-align="new"] #layer-envelopes,
   #plan[data-align="new"] #layer-symbols, #plan[data-align="new"] #layer-badges { opacity: 0.25; }
