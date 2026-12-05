@@ -202,4 +202,7 @@ the data. As that notice requires:
 The hyphen, caret, apostrophe, ellipsis and word space are redrawn for
 drawings, the zero is narrowed to 80 % about its centre so it stands apart
 from the capital O, and Å, å, Ä, ä, Ö, ö, É and é are composed from Hershey
-primitives; `index.html` describes each change.
+primitives. Ø, ø, Æ, æ and ß, which Unicode does not decompose, are composed
+in the font's units from the O, o, A, E, a and e strokes and a drawn sharp s,
+so they are lettered as themselves rather than as a substitute spelling;
+`index.html` describes each change.
