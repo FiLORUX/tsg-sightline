@@ -102,7 +102,7 @@ try{
   await page.locator('#scale-source').fill('Synthetic checked dimension');
   await page.locator('#action-confirm-scale').click();
   await text('readout-calibration','User-confirmed');
-  svg=await download('action-export-svg');assert.match(svg,/SCALE 1:/);assert.match(svg,/USER CONF\./);
+  svg=await download('action-export-svg');assert.match(svg,/>1:\d+ · USER CONF\.</);
   await page.locator('#camera-rows tr').first().click();
   await page.locator('.chain-details').filter({has:page.locator('#chain-role')}).locator('summary').click();
   await page.locator('#action-alternate').click();

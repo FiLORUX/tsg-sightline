@@ -3152,9 +3152,12 @@
 
   // The ISO 7200 title block: 180 by 45 mm, the legal owner's field on the
   // left and the identifying fields on the right, each with the standard's
-  // own caption. The layout follows the standard's informative example; the
-  // date field is 34 mm so a ten-character ISO 8601 date keeps the 3.5 mm
-  // lettering of the fields beside it.
+  // own caption. The layout follows the standard's informative example.
+  // In a 9 mm field the 1.8 mm caption stands at the top and a 2.5 mm value
+  // below it, 2 mm apart, with room under the value for its descenders above
+  // the ruled line; a 3.5 mm value left 0.9 mm under the caption and touched
+  // the line with a descender. Title, supplementary title and identification
+  // number keep their larger heights.
   function renderBlock(g, layout) {
     const b = layout.block, owner = SHEET.block.owner;
     const block = g.appendChild(create('g', { 'data-sheet': 'block' }));
@@ -3165,16 +3168,20 @@
     rule(125, 0, 125, 18);
     rule(108, 36, 108, 45); rule(123, 36, 123, 45); rule(157, 36, 157, 45);
 
-    const caption = (x, y, w, text) => sheetText(block, text, b.x + x + 1.2, b.y + y + 3, 1.8, { width: w - 2.4 });
-    const field = (x, y, w, text, value, height = 3.5) => {
+    const caption = (x, y, w, text) => sheetText(block, text, b.x + x + 1.2, b.y + y + 2.8, 1.8, { width: w - 2.4 });
+    // Baselines in the field: 7.3 mm for 2.5 mm values, which may descend;
+    // 7.6 mm for the 3.5 mm identification number, digits and capitals only.
+    const field = (x, y, w, text, value, height = 2.5) => {
       caption(x, y, w, text);
-      if (value) sheetText(block, value, b.x + x + 1.2, b.y + y + 7.4, height, { weight: 600, width: w - 2.4, field: text });
+      if (value) sheetText(block, value, b.x + x + 1.2, b.y + y + (height > 2.5 ? 7.6 : 7.3), height, { weight: 600, width: w - 2.4, field: text });
     };
     const trusted = layout.trusted, verified = state.scaleEvidence?.status === 'verified';
     field(owner, 0, 55, 'Created by', el('meta-author').value.trim());
     field(125, 0, 55, 'Approved by', '');
     field(owner, 9, 55, 'Document type', state.background || state.vector ? 'CAMERA PLAN' : 'POSITION STUDY · NO BASE DRAWING');
-    field(125, 9, 55, 'Scale', trusted ? `SCALE 1:${layout.ratio} · ${verified ? 'REF. SPAN' : 'USER CONF.'}` : 'DRAFT / NOT TO SCALE');
+    // The field's caption already says Scale, so the value is the ratio alone
+    // (ISO 5455: the word may be omitted where no misunderstanding is likely).
+    field(125, 9, 55, 'Scale', trusted ? `1:${layout.ratio} · ${verified ? 'REF. SPAN' : 'USER CONF.'}` : 'DRAFT / NOT TO SCALE');
     caption(owner, 18, 110, 'Title, Supplementary title');
     const title = sheetText(block, el('meta-production').value.trim() || 'Production', b.x + owner + 1.2, b.y + 28.2, 5,
       { weight: 700, width: 107.6, field: 'Title' });
@@ -3184,7 +3191,7 @@
     const below = LETTERING.filter((h) => h < titleHeight - 1e-6).at(-1) || LETTERING[0];
     sheetText(block, el('meta-venue').value.trim() || 'Venue', b.x + owner + 1.2, b.y + 33.8, Math.min(3.5, below),
       { width: 107.6, field: 'Supplementary title' });
-    field(owner, 36, 38, 'Identification number', '', 5);
+    field(owner, 36, 38, 'Identification number', '', 3.5);
     field(108, 36, 15, 'Rev.', el('meta-revision').value.trim());
     field(123, 36, 34, 'Date of issue', el('meta-date').value.trim());
     field(157, 36, 23, 'Sheet', '1/1');

@@ -102,6 +102,19 @@ const sheet = (page) => page.evaluate(() => {
     })(),
     nonScaling: furniture.some((n) => n.querySelector('[vector-effect]')),
     transparent: furniture.some((n) => n.querySelector('[fill-opacity],[stroke-opacity],[opacity]')),
+    // Every line of title block lettering as inked (from the font's glyph
+    // bounds, not its line box), and every ruled line of the block.
+    blockInk: [...document.querySelectorAll('#layer-titleblock [data-sheet="block"] text')].map((n) => {
+      const c = document.createElement('canvas').getContext('2d');
+      c.font = `${n.getAttribute('font-weight')} 100px ${n.getAttribute('font-family')}`;
+      const m = c.measureText(n.textContent), k = +n.getAttribute('font-size') / 100, x = +n.getAttribute('x'), y = +n.getAttribute('y');
+      return { text: n.textContent, x: x - m.actualBoundingBoxLeft * k, w: (m.actualBoundingBoxLeft + m.actualBoundingBoxRight) * k,
+        y: y - m.actualBoundingBoxAscent * k, h: (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) * k, baseline: y };
+    }),
+    blockRules: [...document.querySelectorAll('#layer-titleblock [data-sheet="block"] line')].map((n) => {
+      const [x1, y1, x2, y2, w] = ['x1', 'y1', 'x2', 'y2', 'stroke-width'].map((a) => +n.getAttribute(a));
+      return { x: Math.min(x1, x2) - w / 2, y: Math.min(y1, y2) - w / 2, w: Math.abs(x2 - x1) + w, h: Math.abs(y2 - y1) + w };
+    }),
     logoPaths: [...document.querySelectorAll('#layer-titleblock [data-sheet="works-logo"] path')].map((n) => n.getAttribute('d')),
     logoFill: document.querySelector('#layer-titleblock [data-sheet="works-logo"] g')?.getAttribute('fill'),
     // A nested svg reports its content box in its own view box units, so the
@@ -165,6 +178,17 @@ try {
       assert.ok(!intersects(s[part], s.drawing), paper + ' ' + part + ' clear of the drawing');
     }
     for (const part of ['scale', 'key', 'notes']) assert.ok(!intersects(s[part], s.block), paper + ' ' + part + ' clear of the title block');
+    // Lettering keeps at least 0.3 mm of white from every ruled line and from
+    // the block's outline, and a value stands at least 1.5 mm under its caption.
+    const pad = (r, d) => ({ x: r.x - d, y: r.y - d, w: r.w + 2 * d, h: r.h + 2 * d });
+    for (const ink of s.blockInk) {
+      for (const rule of s.blockRules) assert.ok(!intersects(pad(ink, 0.3), rule), `${paper} "${ink.text}" clear of a ruled line`);
+      assert.ok(inside(pad(ink, 0.3), { x: s.block.x + 0.35, y: s.block.y + 0.35, w: s.block.w - 0.7, h: s.block.h - 0.7 }), `${paper} "${ink.text}" inside the block outline`);
+    }
+    for (const [caption, value] of [['Document type', 'CAMERA PLAN'], ['Date of issue', '2026-01-31'], ['Rev.', 'T1']]) {
+      const c = s.blockInk.find((i) => i.text === caption), v = s.blockInk.find((i) => i.text === value);
+      assert.ok(c && v && v.y - c.baseline >= 1.5, `${paper} ${value} 1.5 mm under its caption`);
+    }
     assert.ok(!s.nonScaling, paper + ' no non-scaling strokes in the furniture');
     assert.ok(!s.transparent, paper + ' no transparency in the furniture');
   }
@@ -189,7 +213,7 @@ try {
   const svg = await download(page, 'action-export-svg');
   assert.match(svg, /<svg[^>]* width="841mm"/); assert.match(svg, /<svg[^>]* height="594mm"/);
   assert.match(svg, /viewBox="0 0 841 594"/);
-  assert.match(svg, /SCALE 1:200 · REF\. SPAN/);
+  assert.match(svg, />1:200 · REF\. SPAN</, 'Scale field holds the ratio under its caption');
   assert.match(svg, /clip-path="url\(#drawing-clip\)"/, 'coverage clipped to the drawing');
   await page.locator('#sheet-paper').selectOption('A3');
   const png = pngInfo(await download(page, 'action-export-png', null));
