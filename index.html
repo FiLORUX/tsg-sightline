@@ -4016,7 +4016,12 @@
   el('cam-mount').addEventListener('change', (e) => {
     const template = defaultsFor(e.target.value);
     const camera = selected();
-    const arm=e.target.value==='jib' ? template : camera;
+    // A fixed jib's travel is a single length, so carrying it over to a
+    // telescopic crane would give a crane with no travel at all: no grip, no
+    // running stages and no phantom. A jib converted to a crane therefore takes
+    // the crane template's travel, rear arm and chassis, as a new crane would.
+    const fromJib = e.target.value === 'crane' && camera.mount === 'jib';
+    const arm = e.target.value === 'jib' || fromJib ? template : camera;
     // A position converted to a telescopic crane starts at full extension, the
     // same standard a newly placed crane gets.
     const reachMax = arm.reachMax || template.reachMax;
