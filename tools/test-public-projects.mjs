@@ -21,6 +21,12 @@ const publishedRig=publicProject({...p,cameras:[suspended]}).cameras[0];
 assert.equal(publishedRig.mount,suspended.mount);
 assert.deepEqual(publishedRig.grip,suspended.grip);
 assert.deepEqual(publishedRig.path,suspended.path);
+// The base drawing's crop and reference reach the public view; nothing else
+// nested under the underlay does, and a project without one gains none.
+const cropped=publicProject({...p,underlay:{reference:'ORIGINATOR · DWG NO. · DATE',crop:{x:4,y:5,width:60,height:40,extra:1},attachment:'PRIVATE'}});
+assert.deepEqual(cropped.underlay,{reference:'ORIGINATOR · DWG NO. · DATE',crop:{x:4,y:5,width:60,height:40}});
+assert.equal('underlay' in publicProject(p),false);
+assert.equal(publicProject({...p,underlay:{crop:{x:0.5,y:0,width:60,height:40}}}).underlay,undefined,'a fractional crop is not published');
 const rec={format:'sightline-live/1',publication:'public-view/1',projectId:id,sequence:1,publishedAt:new Date(now).toISOString(),project:p,assets:{background:{name:img,width:100,height:100,bytes:3}}};
 const safe=publicRecord(rec,id);assert(!JSON.stringify(safe).includes('PRIVATE'));assert(!JSON.stringify(safe).includes('SECRET'));assert.equal(safe.project.vector,null);
 // Geometry coverage is an allowlisted public assertion, never a channel for

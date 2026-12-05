@@ -1,5 +1,6 @@
 // The ISO drawing sheet, in the browser: paper sizes, frame, title block,
-// scales, the Thåst Works logo, true-size exports and the print page.
+// scales, the Thåst Works logo, true-size exports and the print page, the
+// base drawing crop, the panel's fields and the pictogram mount key.
 // All projects are synthetic. Never use this as venue evidence.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -296,6 +297,7 @@ try {
   near(s.logoBox.h, 6, 1e-3, 'Thåst Works logo 6 mm high beside a client logo');
   assert.equal(await page.locator('#layer-titleblock [data-sheet="client-logo"]').count(), 1);
   assert.match(await page.locator('#layer-titleblock').textContent(), /Responsible dept\./);
+  assert.doesNotMatch(await page.locator('#layer-titleblock').textContent(), /Legal owner/, 'no caption over the logo cell beside a client logo');
   await page.context().close();
 
   // A project saved with 1:250 opens, keeps its ratio, prints as Fit to paper.
@@ -354,8 +356,244 @@ try {
   assert.match(await draft.locator('#layer-titleblock').textContent(), /DRAFT \/ NOT TO SCALE/);
   await draft.context().close();
 
+
+  // ---- The base drawing crop, one title block and the pictogram key ----
+  // An invented venue drawn the way a supplier's plan arrives: a white
+  // margin, an outer frame at 8 px, an inner frame at 30 px and a grey
+  // "title block" band at y 650 to 700 inside it.
+  const registry = JSON.parse(await readFile(new URL('../assets/rig-pictograms-03.json', import.meta.url), 'utf8'));
+  const hall = await open();
+  const plan = { width: 1200, height: 800 };
+  const CROP = { x: 31, y: 31, width: 1138, height: 618 };
+  const hallRaster = await hall.evaluate(({ width, height }) => {
+    const c = document.createElement('canvas'); c.width = width; c.height = height;
+    const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, width, height);
+    g.fillStyle = '#000000';
+    for (const at of [8, 30]) {
+      g.fillRect(at, at, width - 2 * at, 1); g.fillRect(at, height - at - 1, width - 2 * at, 1);
+      g.fillRect(at, at, 1, height - 2 * at); g.fillRect(width - at - 1, at, 1, height - 2 * at);
+    }
+    g.fillStyle = '#c0c0c0'; g.fillRect(31, 650, width - 62, 50);
+    return c.toDataURL('image/png');
+  }, plan);
+  const hallCameras = [
+    { ...cam('h1', '1', 'handheld', 300, 300, 0), rf: true },
+    cam('h2', '2', 'tripodHeavy', 600, 300, 0),
+    cam('h3', '3', 'jib', 850, 400, 0),
+    { ...cam('h4', '4', 'special', 500, 500, 0), grip: { system: 'motor-gimbal' } }
+  ];
+  const hallProject = (extra = {}) => ({
+    format: 'camera-plan/6', meta: { production: 'Example Event', venue: 'Example Arena Hall', date: '2026-02-14', revision: 'R7', author: 'Test' },
+    content: plan, pxPerMetre: 10, calibrated: true,
+    scaleEvidence: { status: 'verified', method: 'Synthetic reference', source: 'Synthetic', pxPerMetre: 10 },
+    sheet: { paper: 'A1', ratio: 'fit' }, background: { href: hallRaster, ...plan }, cameras: hallCameras, dimensions: [], nextNumber: 5, ...extra
+  });
+  // Opens exact bytes and waits for this file, not the one before it.
+  let opened = 0;
+  const loadText = async (page, text) => {
+    const name = `hall-${(opened += 1)}.json`;
+    await page.locator('#file-project').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text) });
+    await page.waitForFunction((n) => document.getElementById('hint').textContent === 'Opened ' + n, name);
+  };
+  const save = (page) => download(page, 'action-save-project');
+  const rectOf = (page, selector) => page.locator(selector).evaluate((n) => ['x', 'y', 'width', 'height'].map((a) => +n.getAttribute(a)));
+  const asArray = (r) => [r.x, r.y, r.width, r.height];
+  // The panel, its fields and the viewport, in millimetres on the sheet.
+  const assembly = (page) => page.evaluate(() => {
+    const m = document.getElementById('layer-sheet').transform.baseVal.consolidate().matrix;
+    const attr = (n) => ({ x: +n.getAttribute('x'), y: +n.getAttribute('y'), w: +n.getAttribute('width'), h: +n.getAttribute('height') });
+    const box = (n) => { if (!n) return null; const b = n.getBBox(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+    const v = attr(document.getElementById('paper-rect'));
+    const texts = (sel) => [...document.querySelectorAll(sel + ' text')].map((n) => n.textContent);
+    const scaleTexts = [...document.querySelectorAll('#layer-scalebar [data-sheet="scale"] text')];
+    return {
+      ratio: document.getElementById('layer-sheet').dataset.ratio,
+      arrangement: document.getElementById('layer-sheet').dataset.arrangement,
+      viewport: { x: (v.x - m.e) / m.a, y: (v.y - m.f) / m.d, w: v.w / m.a, h: v.h / m.d },
+      frame: attr(document.querySelector('#layer-sheet [data-sheet="frame"]')),
+      block: box(document.querySelector('#layer-titleblock [data-sheet="block"]')),
+      panel: attr(document.querySelector('#layer-titleblock [data-sheet="panel"]')),
+      outline: +document.querySelector('#layer-titleblock [data-sheet="panel-outline"]').getAttribute('stroke-width'),
+      key: box(document.querySelector('#layer-titleblock [data-sheet="key"]')),
+      scale: box(document.querySelector('#layer-scalebar [data-sheet="scale"]')),
+      scaleBaseline: scaleTexts.length ? +scaleTexts.at(-1).getAttribute('y') : null,
+      graduation: [...document.querySelectorAll('#layer-sheet [data-sheet="graduation"] line')].flatMap((n) => [+n.getAttribute('x1'), +n.getAttribute('x2')]),
+      notes: texts('#layer-titleblock [data-sheet="notes"]'),
+      client: texts('#layer-titleblock [data-sheet="client"]'),
+      base: texts('#layer-titleblock [data-sheet="base-drawing"]'),
+      block_: texts('#layer-titleblock [data-sheet="block"]'),
+      key_: texts('#layer-titleblock [data-sheet="key"]')
+    };
+  });
+
+  // An older save, without underlay, client or notes, round-trips byte for byte.
+  await loadText(hall, JSON.stringify(hallProject()));
+  const first = await save(hall);
+  const firstProject = JSON.parse(first);
+  assert.ok(!('underlay' in firstProject) && !('client' in firstProject.meta) && !('notes' in firstProject.meta), 'nothing new written into an older project');
+  await loadText(hall, first);
+  assert.equal(await save(hall), first, 'older save round-trips byte for byte');
+  assert.equal(await hall.locator('#underlay-controls').isVisible(), true, 'crop controls shown with a base drawing');
+  assert.equal(await hall.locator('#action-clear-crop').isDisabled(), true, 'Clear crop disabled without a crop');
+  assert.equal(await hall.locator('#readout-crop').textContent(), '');
+
+  // Without data the panel has only the numbered standing notes.
+  let a = await assembly(hall);
+  assert.deepEqual(a.notes, ['Notes', '1. CAMERA PLACEMENT AND POSE REQUIRE REVIEW', '2. GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL']);
+  assert.deepEqual([a.client, a.base], [[], []], 'Client and Base drawing omitted without data');
+  assert.ok(!a.block_.includes('Legal owner'), 'no caption over the logo cell');
+  // Grip systems with their own pictogram are keyed apart from their mount.
+  const icons = await hall.evaluate((registry) => [...document.querySelectorAll('#layer-titleblock [data-sheet="key"] svg[data-mount-icon]')].map((n) => {
+    const spec = registry[n.dataset.mountIcon];
+    const reference = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    if (spec) reference.innerHTML = spec.compactSvg || spec.svg;
+    return { id: n.dataset.mountIcon, known: Boolean(spec), viewBox: n.getAttribute('viewBox'), width: n.getAttribute('width'), height: n.getAttribute('height'),
+      fill: n.getAttribute('fill'), color: n.getAttribute('color'), same: Boolean(spec) && n.innerHTML === reference.innerHTML };
+  }), registry);
+  assert.deepEqual(icons.map((i) => i.id), ['tripodHeavy', 'jib', 'handheld', 'gimbal'], 'one pictogram per key row, in registry order');
+  for (const i of icons) {
+    assert.ok(i.known && i.same, i.id + ' drawn with the registry geometry unchanged');
+    assert.deepEqual([i.viewBox, i.width, i.height, i.fill, i.color], ['0 0 64 48', '8', '6', '#000000', '#000000'], i.id + ' 8 by 6 mm in sheet ink');
+  }
+  assert.ok(a.key_.includes('Motorised gimbal'), 'a separate Motorised gimbal row');
+  assert.equal(await hall.locator('#layer-titleblock [data-sheet="key"] svg[data-glyph]').count(), 0, 'no plan glyphs in the key');
+
+  // Crop mode: the mouse and the keyboard give whole units; Esc cancels.
+  const cropReadout = async () => (await hall.locator('#readout-crop').textContent()).match(/^Crop x (\d+), y (\d+) · (\d+) × (\d+) px$/)?.slice(1).map(Number);
+  await hall.locator('#action-crop-plan').click();
+  assert.equal(await hall.locator('#action-crop-plan').textContent(), 'Finish crop');
+  assert.equal(await hall.locator('#hint').textContent(), 'Drag the corners or edges to the drawing area. Enter to finish, Esc to cancel.');
+  assert.deepEqual(await rectOf(hall, '#underlay-clip-rect'), [0, 0, 1200, 800], 'the whole drawing shows while cropping');
+  const centre = async (selector) => { const b = await hall.locator(selector).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  let [hx, hy] = await centre('[data-crop-handle="nw"]');
+  await hall.mouse.move(hx, hy); await hall.mouse.down(); await hall.mouse.move(hx + 37.3, hy + 21.7, { steps: 6 }); await hall.mouse.up();
+  const dragged = await cropReadout();
+  assert.ok(dragged && dragged.every(Number.isInteger) && dragged[0] > 0 && dragged[1] > 0 && dragged[0] + dragged[2] === 1200 && dragged[1] + dragged[3] === 800, 'corner drag gives whole units: ' + dragged);
+  await hall.locator('[data-crop-handle="se"]').focus();
+  await hall.keyboard.press('Shift+ArrowLeft'); await hall.keyboard.press('ArrowUp');
+  assert.deepEqual(await cropReadout(), [dragged[0], dragged[1], dragged[2] - 10, dragged[3] - 1], 'arrows nudge the focused handle by 10 and 1');
+  await hall.keyboard.press('Escape');
+  assert.equal(await hall.locator('#action-crop-plan').textContent(), 'Crop plan');
+  assert.equal(await hall.locator('#readout-crop').textContent(), '', 'Esc leaves no crop');
+  assert.equal(await save(hall), first, 'a cancelled crop changes nothing');
+
+  // A new rectangle drawn outside the current one, finished with Enter.
+  await hall.locator('#action-crop-plan').click();
+  [hx, hy] = await centre('[data-crop-handle="nw"]');
+  await hall.mouse.move(hx, hy); await hall.mouse.down(); await hall.mouse.move(hx + 80, hy + 80, { steps: 4 }); await hall.mouse.up();
+  await hall.mouse.move(hx + 20, hy + 20); await hall.mouse.down(); await hall.mouse.move(hx + 200, hy + 140, { steps: 6 }); await hall.mouse.up();
+  const drawn = await cropReadout();
+  assert.ok(drawn.every(Number.isInteger) && drawn[2] < 1200 && drawn[3] < 800, 'a drag outside the rectangle draws a new one: ' + drawn);
+  await hall.keyboard.press('Enter');
+  let saved = JSON.parse(await save(hall));
+  assert.deepEqual(asArray(saved.underlay.crop), drawn, 'the finished crop is saved in whole units');
+  assert.equal(await hall.locator('#action-clear-crop').isDisabled(), false);
+  // An export taken in crop mode finishes the crop and carries no editor-only node.
+  await hall.locator('#action-crop-plan').click();
+  const midCrop = await download(hall, 'action-export-svg');
+  assert.doesNotMatch(midCrop, /data-editor-only|data-crop/, 'no crop-mode node in the export');
+  assert.equal(await hall.locator('#action-crop-plan').textContent(), 'Crop plan', 'an export finishes crop mode');
+  // Clearing the crop restores the project's bytes from before it.
+  await hall.locator('#action-clear-crop').click();
+  assert.equal(await save(hall), first, 'set then cleared crop round-trips to the original bytes');
+
+  // With an underlay and the new meta keys, the file round-trips too, the
+  // underlay's own key order included.
+  const rich = {};
+  for (const [k, v] of Object.entries(firstProject)) {
+    rich[k] = k === 'meta' ? { ...v, revision: 'R7 · example description', client: 'CLIENT A / CLIENT B', notes: 'FIRST NOTE\nSECOND NOTE' } : v;
+    if (k === 'vector') rich.underlay = { reference: 'ORIGINATOR · DWG NO. · DATE', crop: { ...CROP } };
+  }
+  const richText = JSON.stringify(rich, null, 2);
+  await loadText(hall, richText);
+  assert.equal(await save(hall), richText, 'underlay, client and notes round-trip byte for byte');
+  assert.equal(await hall.locator('#underlay-reference').inputValue(), 'ORIGINATOR · DWG NO. · DATE');
+  assert.equal(await hall.locator('#readout-crop').textContent(), 'Crop x 31, y 31 · 1138 × 618 px');
+
+  // The crop cuts the raster, the paper and the coverage, never a position.
+  assert.deepEqual(await rectOf(hall, '#drawing-clip-rect'), asArray(CROP), 'coverage clipped at the crop');
+  assert.deepEqual(await rectOf(hall, '#underlay-clip rect'), asArray(CROP), 'base drawing clipped at the crop');
+  assert.equal(await hall.locator('#layer-symbols').getAttribute('clip-path'), null, 'positions are never cut');
+  assert.equal(await hall.locator('#layer-badges').getAttribute('clip-path'), null, 'badges are never cut');
+
+  // Fields, numbered notes and the Rev. split.
+  a = await assembly(hall);
+  assert.deepEqual(a.notes, ['Notes', '1. CAMERA PLACEMENT AND POSE REQUIRE REVIEW', '2. GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL',
+    '3. R7 · example description', '4. FIRST NOTE', '5. SECOND NOTE'], 'notes numbered and verbatim');
+  assert.deepEqual(a.client, ['Client', 'CLIENT A / CLIENT B']);
+  assert.deepEqual(a.base, ['Base drawing', 'ORIGINATOR · DWG NO. · DATE']);
+  const rev = a.block_.indexOf('Rev.');
+  assert.equal(a.block_[rev + 1], 'R7', 'the Rev. cell holds the code before " · "');
+
+  // A1: the viewport centred in the free area, the panel joined to the
+  // block, the scale bar outboard, the graduation on the grid band.
+  // The ruled panel starts at the key; a scale bar at its head adds its
+  // 12 mm and the 5 mm above the key.
+  const freeArea = (a) => {
+    const bottom = a.frame.y + a.frame.h, outboard = a.scale && a.scale.x < a.panel.x;
+    const top = Math.min(a.block.y, outboard ? a.panel.y : a.panel.y - 17, outboard ? bottom - 13.5 : Infinity) - 5;
+    return { x: a.frame.x + 10, y: a.frame.y + 10, r: a.frame.x + a.frame.w - 10, b: top };
+  };
+  const STANDARD = [20, 50, 100, 200, 500, 1000, 2000, 5000];
+  for (const paper of ['A1', 'A3']) {
+    await hall.locator('#sheet-paper').selectOption(paper);
+    a = await assembly(hall);
+    const f = freeArea(a), v = a.viewport;
+    near(v.x - f.x, f.r - (v.x + v.w), 0.01, paper + ' viewport centred left and right');
+    near(v.y - f.y, f.b - (v.y + v.h), 0.01, paper + ' viewport centred top and bottom');
+    near(v.w / CROP.width, 1000 / (Number(a.ratio) * 10), 1e-9, paper + ' viewport is the crop at the ratio');
+    const fits = STANDARD.find((r) => CROP.width / 10 * 1000 / r <= f.r - f.x && CROP.height / 10 * 1000 / r <= f.b - f.y);
+    assert.equal(a.ratio, String(fits), paper + ' ratio chosen from the crop');
+    near(a.panel.x + a.panel.w, a.block.x, 1e-6, paper + ' panel abuts the block');
+    near(a.panel.y + a.panel.h, a.frame.y + a.frame.h, 1e-6, paper + ' panel stands on the frame');
+    assert.equal(a.outline, 0.7, paper + ' panel outline at the frame weight');
+    assert.ok(a.graduation.every((x) => x >= 10 - 1e-9 && x <= 15 + 1e-9) && a.graduation.includes(15), paper + ' graduation at x 10 to 15');
+    if (paper === 'A1') {
+      assert.ok(a.scale.x >= 30 - 1e-6 && a.scale.x < 32 && a.scale.x + a.scale.w <= a.panel.x - 5, 'A1 scale bar outboard from x 30');
+      near(a.scaleBaseline, a.frame.y + a.frame.h - 2.5, 1e-6, 'A1 scale bar lettering 2.5 mm above the frame');
+    } else {
+      assert.ok(a.scale.x >= a.panel.x && a.scale.x + a.scale.w <= a.panel.x + a.panel.w && a.scale.y + a.scale.h <= a.key.y, 'A3 scale bar at the panel head');
+    }
+  }
+
+  // The exported PNG: outside the crop the sheet is paper white, the
+  // supplier's frame line and title band included; without a crop the band
+  // keeps its exact grey, with no coverage tint.
+  const samplePng = async (page, points) => {
+    const svgText = await download(page, 'action-export-svg');
+    const [, sv, , , , dx, dy] = svgText.match(/id="viewport"[^>]*transform="matrix\(([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+)\)"/).map(Number);
+    const bytes = await download(page, 'action-export-png', null);
+    const { width } = pngInfo(bytes), k = width / 420;
+    return page.evaluate(async ({ b64, points }) => {
+      const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+      const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+      return points.map(([x, y]) => '#' + [...g.getImageData(Math.floor(x), Math.floor(y), 1, 1).data.slice(0, 3)].map((n) => n.toString(16).padStart(2, '0')).join(''));
+    }, { b64: bytes.toString('base64'), points: points.map(([x, y]) => [(dx + x * sv) * k, (dy + y * sv) * k]) });
+  };
+  const outside = [[600, 675], [1140, 690], [30.5, 400], [600, 30.5], [15, 400]];
+  assert.deepEqual(await samplePng(hall, outside), outside.map(() => '#ffffff'), 'outside the crop the sheet is paper white');
+  await loadText(hall, first);
+  await hall.locator('#sheet-paper').selectOption('A3');
+  assert.deepEqual(await samplePng(hall, [[1140, 690], [100, 660]]), ['#c0c0c0', '#c0c0c0'], 'without a crop the band keeps its exact grey');
+
+  // A saved crop that does not fit the plan is not applied, is said so, and
+  // is saved back unchanged.
+  const outOfPlan = { ...firstProject, underlay: { crop: { x: 1100, y: 0, width: 200, height: 100 } } };
+  await loadText(hall, JSON.stringify(outOfPlan));
+  assert.equal(await hall.locator('#readout-crop').textContent(), 'Saved crop lies outside the plan and is not applied.');
+  assert.deepEqual(await rectOf(hall, '#underlay-clip-rect'), [0, 0, 1200, 800], 'an invalid crop cuts nothing');
+  assert.deepEqual(JSON.parse(await save(hall)).underlay, outOfPlan.underlay, 'an invalid crop is saved unchanged');
+
+  // Remove plan drops the underlay with the drawing.
+  await loadText(hall, richText);
+  await hall.locator('#action-clear-plan').click();
+  assert.equal('underlay' in JSON.parse(await save(hall)), false, 'Remove plan deletes the underlay');
+  assert.equal(await hall.locator('#underlay-controls').isVisible(), false, 'crop controls hidden without a base drawing');
+  await hall.context().close();
+
   assert.deepEqual(errors, []);
-  console.log('ISO drawing sheet: sizes, frame, title block, scales, logo, exports and print page passed');
+  console.log('ISO drawing sheet: sizes, frame, title block, scales, logo, exports, print page, base drawing crop, panel fields and pictogram key passed');
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

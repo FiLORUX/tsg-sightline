@@ -18,13 +18,14 @@ function fixtureGlb(){
 }
 try{
   const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-  const project={format:'camera-plan/6',meta:{production:'Synthetic',venue:'Fixture',revision:'R1'},content:{width:1,height:1},pxPerMetre:1,background:{href:png,width:1,height:1},cameras:[{id:'1',number:'1',mount:'tripodHeavy',x:0,y:0,heading:0,path:[]}],dimensions:[],nextNumber:2};
+  const project={format:'camera-plan/6',meta:{production:'Synthetic',venue:'Fixture',revision:'R1'},content:{width:1,height:1},pxPerMetre:1,background:{href:png,width:1,height:1},underlay:{crop:{x:0,y:0,width:1,height:1},reference:'Synthetic reference'},cameras:[{id:'1',number:'1',mount:'tripodHeavy',x:0,y:0,heading:0,path:[]}],dimensions:[],nextNumber:2};
   const input=join(dir,'project.json'),model=join(dir,'synthetic.glb');await writeFile(input,JSON.stringify(project));await writeFile(model,fixtureGlb());
   const id='a'.repeat(32),base=[script,input,join(dir,'out'),'--project',id,'--sequence','1','--public-approved'];
   const run=(...extra)=>execFileSync(process.execPath,[...base,...extra],{stdio:'pipe'});
   run('--glb',model,'--geometry-scope','partial');
   let out=JSON.parse(await readFile(join(dir,'out','latest.json'),'utf8'));
   assert.equal(out.assets.geometry.scope,'partial');
+  assert.deepEqual(out.project.underlay,project.underlay,'the base drawing crop and reference are published unchanged');
   run('--glb',model);out=JSON.parse(await readFile(join(dir,'out','latest.json'),'utf8'));assert.equal(out.assets.geometry.scope,'unknown');
   assert.deepEqual(out.assets.geometry.limitations,{status:'unknown',items:[]});
   run('--glb',model,'--geometry-scope','partial','--geometry-limitations','approximated-seating,omitted-rigging,omitted-pa,preliminary-alignment,unverified-vertical-datum');
