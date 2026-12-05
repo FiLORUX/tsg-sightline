@@ -3283,14 +3283,24 @@
     // border, below the grid references, on a baseline 2.5 mm from the
     // trimmed edge: a roll plotter's trim is often 1 to 2 mm out, and at
     // 1.5 mm the lettering could be cut away with the margin.
+    // Directly under the last grid field's numeral, the 2.5 mm capitals
+    // stood 0.75 mm below it and read as one cramped cluster, so the stamp
+    // keeps clear of the numeral sideways: the size designation is short
+    // enough to end 2 mm inside the frame's right edge with the numeral
+    // well to its left (at least 7 mm on every format), and the tool line
+    // ends 5 mm before the corner field's numeral. A4 has no numerals in
+    // its bottom border, and there the tool line ends 5 mm before the size
+    // designation.
     const foot = H - 2.5;
     const size = sheetText(g, layout.paper, right - 2, foot, 2.5, { anchor: 'end' });
     size.setAttribute('data-sheet', 'size');
-    const toolEnd = right - 2 - textWidth(size) - 5;
+    const cornerNumeral = (edgesX[across - 1] + edgesX[across]) / 2 - measureText(String(across), 3.5) / 2;
+    const toolEnd = a4 ? right - 2 - textWidth(size) - 5 : cornerNumeral - 5;
     const tool = sheetText(g, 'TSG SIGHTLINE', toolEnd, foot, 1.8, { anchor: 'end' });
     tool.setAttribute('data-sheet', 'tool');
     const k = 2.4 / 44, mark = markGlyph(SHEET_INK, true);
     mark.setAttribute('transform', `translate(${toolEnd - textWidth(tool) - 1.2 - 55 * k} ${foot - 54 * k}) scale(${k})`);
+    mark.setAttribute('data-sheet', 'tool-mark');
     g.appendChild(mark);
   }
 

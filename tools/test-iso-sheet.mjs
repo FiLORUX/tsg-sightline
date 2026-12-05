@@ -102,6 +102,12 @@ const sheet = (page) => page.evaluate(() => {
     // Lowest baseline of the lettering in the bottom border.
     footBaseline: Math.max(...['size', 'tool'].map((k) => +layer.querySelector(`[data-sheet="${k}"]`).dataset.y)),
     footTop: Math.min(...['size', 'tool'].map((k) => { const n = layer.querySelector(`[data-sheet="${k}"]`); return +n.dataset.y - +n.dataset.height; })),
+    footInk: ['size', 'tool', 'tool-mark'].map((k) => {
+      const n = layer.querySelector(`[data-sheet="${k}"]`), b = n.getBBox(), w = +n.getAttribute('stroke-width') || 0;
+      const m = n.transform.baseVal.consolidate()?.matrix;
+      const x = m ? m.a * b.x + m.e : b.x, y = m ? m.d * b.y + m.f : b.y, k2 = m ? m.a : 1;
+      return { part: k, x: x - w / 2, y: y - w / 2, w: b.width * k2 + w, h: b.height * k2 + w };
+    }),
     gridInk: [...layer.querySelectorAll('[data-sheet="grid"] [data-lettering]')].map((n) => { const b = n.getBBox(), w = +n.getAttribute('stroke-width'); return { text: n.getAttribute('aria-label'), x: b.x - w / 2, y: b.y - w / 2, w: b.width + w, h: b.height + w }; }),
     gridLabels: [...layer.querySelectorAll('[data-sheet="grid"] [data-lettering]')].map((n) => n.getAttribute('aria-label')),
     gridHeight: +layer.querySelector('[data-sheet="grid"] [data-lettering]').dataset.height,
@@ -209,6 +215,19 @@ try {
     const below = s.arrangement === 'band' ? assemblyTop : s.frame.y + s.frame.h;
     near(s.viewport.y - s.frame.y, below - (s.viewport.y + s.viewport.h), 1e-3, paper + ' equal clearance above and below the drawing');
     assert.ok(s.viewport.y - s.frame.y >= 10 - 1e-6, paper + ' at least 10 mm from the frame');
+    // The plot stamp keeps clear of the bottom border's numerals sideways:
+    // the size designation by 7 mm, the tool line and its mark by 5 mm.
+    const bottomNumerals = s.gridInk.filter((n) => n.y > s.frame.y + s.frame.h);
+    assert.equal(bottomNumerals.length, paper === 'A4' ? 0 : s.gridInk.filter((n) => n.y < s.frame.y).length, paper + ' numerals in the bottom border except on A4');
+    for (const ink of s.footInk) {
+      assert.ok(ink.y >= H - 5 - 0.2 && ink.y + ink.h <= H - 2.5 + 0.2, `${paper} ${ink.part} in the outer 5 mm, 2.5 mm from the trimmed edge`);
+      for (const n of bottomNumerals) {
+        const gap = Math.max(n.x - (ink.x + ink.w), ink.x - (n.x + n.w));
+        assert.ok(gap >= (ink.part === 'size' ? 7 : 5) - 1e-6, `${paper} ${ink.part} ${gap.toFixed(2)} mm clear of numeral ${n.text}`);
+      }
+    }
+    const [sizeInk, toolInk, markInk] = s.footInk;
+    assert.ok(toolInk.x + toolInk.w <= sizeInk.x - 5 && markInk.x + markInk.w <= toolInk.x, paper + ' mark, tool line and size designation in order');
     // Lettering keeps at least 0.3 mm of white from every ruled line and from
     // the block's outline, and a value stands at least 1.5 mm under its caption.
     const pad = (r, d) => ({ x: r.x - d, y: r.y - d, w: r.w + 2 * d, h: r.h + 2 * d });
