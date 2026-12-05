@@ -82,8 +82,38 @@ try {
     await page.context().close();
   }
 
+  // -------------------------------------------------------------------------
+  // The remembered author.
+  {
+    const page = await open();
+    assert.equal(await page.locator('#meta-author').evaluate((n) => n.placeholder), '', 'nothing remembered in a fresh browser');
+    await loadText(page, JSON.stringify(project('A. Example')));
+    await save(page);
+    const empty = project('');
+    await loadText(page, JSON.stringify(empty));
+    assert.equal(await page.locator('#meta-author').inputValue(), '', 'the field stays empty');
+    assert.equal(await page.locator('#meta-author').evaluate((n) => n.placeholder), 'A. Example', 'the last saved author is offered');
+    const sheetText = () => page.locator('#layer-titleblock').evaluate((n) => [...n.querySelectorAll('[data-lettering]')].map((t) => t.getAttribute('aria-label')).join('|'));
+    assert.doesNotMatch(await sheetText(), /A\. Example/i, 'an offered name is not on the sheet until saved');
+    await page.waitForTimeout(1000);
+    const autosaved = await page.evaluate(() => JSON.parse(localStorage.getItem('tsg-sightline/autosave') || '{}'));
+    assert.equal(autosaved.meta?.author, '', 'the autosave does not carry an offered name');
+    const saved = JSON.parse(await save(page));
+    assert.equal(saved.meta.author, 'A. Example', 'saving writes the offered name');
+    assert.equal(await page.locator('#meta-author').inputValue(), 'A. Example');
+    assert.match(await sheetText(), /A\. Example/i, 'and the sheet then shows it');
+    await page.context().close();
+
+    // Site data blocked: no suggestion, no error, saving works.
+    const blocked = await open({ init: () => Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('Blocked', 'SecurityError'); } }) });
+    await loadText(blocked, JSON.stringify(empty));
+    assert.equal(await blocked.locator('#meta-author').evaluate((n) => n.placeholder), '');
+    assert.equal(JSON.parse(await save(blocked)).meta.author, '');
+    await blocked.context().close();
+  }
+
   assert.deepEqual(errors, []);
-  console.log('Title fields: revision date in local time passed');
+  console.log('Title fields: revision date in local time and the remembered author passed');
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

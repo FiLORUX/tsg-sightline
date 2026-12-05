@@ -5260,6 +5260,24 @@
   });
   el('meta-date').addEventListener('input', () => { if (issueDate.revised) issueDate.kept = true; });
 
+  // Drawn by, when empty in the owner's editor, offers the last author name
+  // this browser saved a project with, as the field's placeholder: it is
+  // written into the project only when the owner saves it to a file, and a
+  // read-only view never shows it. Storage may be unavailable (a private
+  // window, blocked site data), so every access is guarded and the field
+  // then simply has no suggestion.
+  const AUTHOR_KEY = 'tsg-sightline/author';
+  let authorSuggestion = '';
+  try { authorSuggestion = String(localStorage.getItem(AUTHOR_KEY) || '').trim().slice(0, 200); } catch { authorSuggestion = ''; }
+  function rememberAuthor(name) {
+    authorSuggestion = name;
+    try { localStorage.setItem(AUTHOR_KEY, name); } catch { /* No storage: the name is not offered next time. */ }
+  }
+  function updateAuthorSuggestion() {
+    const shown = isPublicViewer() ? '' : authorSuggestion;
+    if (el('meta-author').placeholder !== shown) el('meta-author').placeholder = shown;
+  }
+
   for (const id of ['meta-revision', 'meta-date', 'meta-author', 'meta-client', 'meta-notes', 'meta-drawing-number']) el(id).addEventListener('input', render);
 
   el('sheet-paper').addEventListener('change', (e) => {
@@ -6550,7 +6568,16 @@
   async function saveProject(chooseFile) {
     if(state.sharedContext&&state.sharedContext.status!=='missing'){showHint('Open the current authorised project first.',true);return}
     if(state.live&&!chooseFile){await saveLive();return}
-    const json = JSON.stringify(buildProject(), null, 2);
+    const project = buildProject(), owner = !isPublicViewer();
+    // The suggested author goes into the file being saved, and into the
+    // field once the file is written.
+    const suggested = owner && !project.meta.author.trim() && authorSuggestion ? authorSuggestion : '';
+    if (suggested) project.meta.author = suggested;
+    const saved = () => {
+      if (suggested && !el('meta-author').value.trim()) { el('meta-author').value = suggested; render(); }
+      if (owner && project.meta.author.trim()) rememberAuthor(project.meta.author.trim());
+    };
+    const json = JSON.stringify(project, null, 2);
     if (hasFilePicker) {
       try {
         if (chooseFile || !projectHandle) {
@@ -6561,6 +6588,7 @@
         const writable = await projectHandle.createWritable();
         await writable.write(json);
         await writable.close();
+        saved();
         showHint(`Saved ${projectHandle.name}`, true);
         return;
       } catch (error) {
@@ -6571,6 +6599,7 @@
       }
     }
     download(new Blob([json], { type: 'application/json' }), planFilename('json'));
+    saved();
   }
 
   function readProjectFile(file, handle) {
@@ -7100,6 +7129,7 @@
   const viewAllowed=new Set(['option-monochrome','option-envelopes','file-project']);
   function applyViewerControls(){
     const locked=isPublicViewer();
+    updateAuthorSuggestion();
     for(const node of document.querySelectorAll(editableSelector)){
       if(viewAllowed.has(node.id))continue;
       const privateField=Boolean(state.live&&(node.id==='cam-control'||node.id==='cam-adapter-note'||node.id==='grip-reference'||node.id.startsWith('chain-')&&node.id!=='chain-role'));
