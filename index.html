@@ -808,12 +808,14 @@
           <label for="sheet-ratio">Output scale</label>
           <select id="sheet-ratio">
             <option value="fit">Fit to paper</option>
+            <option value="20">1:20</option>
             <option value="50">1:50</option>
             <option value="100">1:100</option>
             <option value="200">1:200</option>
-            <option value="250">1:250</option>
             <option value="500">1:500</option>
             <option value="1000">1:1000</option>
+            <option value="2000">1:2000</option>
+            <option value="5000">1:5000</option>
           </select>
         </div>
       </div>
@@ -4427,8 +4429,28 @@
     render();
   });
 
+  // A ratio saved by an earlier version outside the ISO 5455 list stays in the
+  // project as it was, shown as a disabled entry that says how it prints,
+  // until the user picks a scale; nothing rewrites it behind their back.
+  function syncRatioSelect() {
+    const select = el('sheet-ratio');
+    for (const option of select.querySelectorAll('[data-legacy]')) option.remove();
+    const legacy = legacyRatio();
+    if (legacy) {
+      const option = document.createElement('option');
+      option.value = state.sheet.ratio;
+      option.disabled = true;
+      option.dataset.legacy = '';
+      option.textContent = `1:${legacy} (saved; not an ISO 5455 scale, prints as Fit to paper)`;
+      select.appendChild(option);
+    }
+    select.value = state.sheet.ratio;
+    if (select.value !== state.sheet.ratio) select.value = 'fit';
+  }
+
   el('sheet-ratio').addEventListener('change', (e) => {
     state.sheet.ratio = e.target.value;
+    syncRatioSelect();
     render();
   });
 
@@ -5207,7 +5229,7 @@
     if (project.sheet) {
       state.sheet = { paper: project.sheet.paper || 'A3', ratio: String(project.sheet.ratio || 'fit') };
       el('sheet-paper').value = state.sheet.paper;
-      el('sheet-ratio').value = state.sheet.ratio;
+      syncRatioSelect();
     }
     const meta = project.meta || {};
     el('meta-production').value = meta.production || '';
