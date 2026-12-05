@@ -371,6 +371,7 @@
           <path id="grid-coarse-path" fill="none" stroke="#c3bda9" stroke-width="1.1"></path>
         </pattern>
       </defs>
+      <clipPath id="drawing-clip" clipPathUnits="userSpaceOnUse"><rect id="drawing-clip-rect"></rect></clipPath>
       <g id="viewport">
         <g id="layer-paper">
           <rect id="sheet-rect" fill="#f4f2ec"></rect>
@@ -380,8 +381,8 @@
         </g>
         <image id="layer-background" preserveAspectRatio="none"></image>
         <g id="layer-vector" pointer-events="none"></g>
-        <g id="layer-cones" pointer-events="none"></g>
-        <g id="layer-envelopes" pointer-events="none"></g>
+        <g id="layer-cones" pointer-events="none" clip-path="url(#drawing-clip)"></g>
+        <g id="layer-envelopes" pointer-events="none" clip-path="url(#drawing-clip)"></g>
         <g id="layer-symbols"></g>
         <g id="layer-badges"></g>
         <g id="layer-dimensions" pointer-events="none"></g>
@@ -2923,6 +2924,14 @@
       ? { x1: width + layout.unit / 2, y1: border.y, x2: width + layout.unit / 2, y2: border.y + border.h }
       : { x1: border.x, y1: height + layout.unit / 2, x2: border.x + border.w, y2: height + layout.unit / 2 };
     layers.sheet.appendChild(create('line', { ...hairline, ...d, 'data-sheet': 'divider' }));
+    // Coverage and envelopes stop at the drawing frame. A frustum is a claim
+    // about the venue, and beyond the drawing there is no venue to claim it on;
+    // on the printed sheet it would also run across the title strip.
+    const clipRect = el('drawing-clip-rect');
+    clipRect.setAttribute('x', 0);
+    clipRect.setAttribute('y', 0);
+    clipRect.setAttribute('width', width);
+    clipRect.setAttribute('height', height);
     for (const node of [layers.paperRect, layers.paperGrid]) {
       node.setAttribute('x', 0);
       node.setAttribute('y', 0);
