@@ -1,0 +1,215 @@
+// Telescopic crane extension and sheet layout, in the browser.
+// All projects are synthetic. Never use this as venue evidence.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { chromium } from 'playwright';
+
+const viewId = 'c'.repeat(32);
+const near = (a, b, tolerance, message) => assert.ok(Math.abs(a - b) <= tolerance, `${message}: ${a} vs ${b}`);
+const PX = 16.7;
+const crane = {
+  id: 'cam-crane', number: '2', label: 'Crane', mount: 'crane', x: 600, y: 700, heading: 90, headPan: 0,
+  reach: 2.6, reachMin: 2.6, reachMax: 13.72, tail: 2.6, baseSize: 1.7, swing: 30, grip: {},
+  wide: 4.5, tele: 63, imagerId: 'b4', imagerWidth: 9.59, throwMetres: 20, height: 2, path: []
+};
+const jib = { ...crane, id: 'cam-jib', number: '3', label: 'Jib', mount: 'jib', x: 1400, y: 900, heading: 270,
+  reach: 9.45, reachMin: 9.45, reachMax: 9.45, tail: 2.1, baseSize: 1.5 };
+const tripod = { ...crane, id: 'cam-tripod', number: '1', label: 'Tripod', mount: 'tripodHeavy', x: 300, y: 300, heading: 120, grip: {} };
+const project = (content, extra = {}) => ({
+  format: 'camera-plan/6', meta: { production: 'Synthetic arena', venue: 'Synthetic venue', revision: 'T1' },
+  content, pxPerMetre: PX, calibrated: true,
+  scaleEvidence: { status: 'verified', method: 'Synthetic reference', source: 'Synthetic', pxPerMetre: PX },
+  sheet: { paper: 'A1', ratio: 'fit' }, cameras: [tripod, crane, jib], dimensions: [], nextNumber: 4, ...extra
+});
+
+let manifest = null;
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://localhost').pathname;
+  if (path === `/sightline/view/project/${viewId}.json` && manifest) {
+    res.writeHead(200, { 'Content-Type': 'application/json', ETag: '"v1"', 'X-Sightline-Version': '"v1"' });
+    res.end(JSON.stringify(manifest));
+    return;
+  }
+  const file = path === '/sightline/' ? 'index.html' : path === '/sightline/geometry-worker.js' ? 'geometry-worker.js' : null;
+  if (!file) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'Content-Type': file.endsWith('.html') ? 'text/html' : 'text/javascript' });
+  res.end(await readFile(new URL('../' + file, import.meta.url)));
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const url = `http://127.0.0.1:${server.address().port}/sightline/`;
+const browser = await chromium.launch({ args: ['--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errors = [];
+
+async function open(viewport = { width: 1600, height: 1100 }) {
+  const context = await browser.newContext({ viewport, acceptDownloads: true });
+  await context.addInitScript(() => {
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined });
+    Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: undefined });
+  });
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+  return page;
+}
+const raster = (page, { width, height }) => page.evaluate(({ width, height }) => {
+  const c = document.createElement('canvas'); c.width = width; c.height = height;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, width, height);
+  // A synthetic client title block in the bottom corners, where ours used to land.
+  g.strokeStyle = '#000'; g.strokeRect(20, 20, width - 40, height - 40); g.strokeRect(20, height - 140, width - 40, 120);
+  return c.toDataURL('image/png');
+}, { width, height });
+// Opening a file is asynchronous; wait until the sheet has the new drawing size.
+const load = async (page, p) => {
+  await page.locator('#file-project').setInputFiles({ name: 'fixture.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(p)) });
+  await page.waitForFunction(({ width, height }) => {
+    const r = document.getElementById('paper-rect');
+    return Number(r.getAttribute('width')) === width && Number(r.getAttribute('height')) === height && document.querySelectorAll('#layer-badges title').length > 0;
+  }, p.content);
+};
+const download = async (page, id) => {
+  const [d] = await Promise.all([page.waitForEvent('download'), page.locator('#' + id).click()]);
+  return readFile(await d.path(), 'utf8');
+};
+// Sheet cells in drawing coordinates, from the rendered geometry itself.
+const sheetBoxes = (page) => page.evaluate(() => {
+  const box = (node) => { if (!node) return null; const b = node.getBBox(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+  const border = document.querySelector('#layer-sheet [data-sheet="border"]');
+  const rect = (n) => ({ x: +n.getAttribute('x'), y: +n.getAttribute('y'), w: +n.getAttribute('width'), h: +n.getAttribute('height') });
+  const drawing = rect(document.getElementById('paper-rect'));
+  return { drawing, border: rect(border), sheet: rect(document.getElementById('sheet-rect')),
+    scale: box(document.querySelector('#layer-scalebar [data-sheet="scale"]')),
+    card: box(document.querySelector('#layer-titleblock [data-sheet="card"]')),
+    viewBox: null };
+});
+const intersects = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const inside = (a, b) => a.x >= b.x - 1e-6 && a.y >= b.y - 1e-6 && a.x + a.w <= b.x + b.w + 1e-6 && a.y + a.h <= b.y + b.h + 1e-6;
+function assertSheet(boxes, { scale = true } = {}) {
+  assert.ok(boxes.card, 'camera plan card drawn');
+  assert.ok(!intersects(boxes.card, boxes.drawing), 'card stays off the base drawing');
+  assert.ok(inside(boxes.card, boxes.border), 'card inside the sheet border');
+  if (scale) {
+    assert.ok(boxes.scale, 'scale bar drawn');
+    assert.ok(!intersects(boxes.scale, boxes.drawing), 'scale bar stays off the base drawing');
+    assert.ok(!intersects(boxes.scale, boxes.card), 'scale bar and card do not overlap');
+    assert.ok(inside(boxes.scale, boxes.border), 'scale bar inside the sheet border');
+  } else {
+    assert.equal(boxes.scale, null, 'no scale bar without trusted scale');
+  }
+  assert.ok(inside(boxes.border, boxes.sheet), 'border inside the paper');
+}
+// The aim line of each coverage group starts at the lens origin.
+const coneOrigin = (page, index) => page.evaluate((index) => {
+  const line = document.querySelectorAll('#layer-cones > g')[index].querySelector('line');
+  return { x: Number(line.getAttribute('x1')), y: Number(line.getAttribute('y1')) };
+}, index);
+const select = async (page, number) => {
+  const id = await page.evaluate((n) => [...document.querySelectorAll('#layer-badges title')].find((t) => t.textContent.startsWith('Cam ' + n + ' '))?.parentNode.dataset.id, number);
+  const box = await page.locator(`#layer-badges g[data-id="${id}"] circle`).first().boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+};
+
+try {
+  // Landscape arena with a raster base drawing.
+  const page = await open();
+  await page.goto(url);
+  const content = { width: 2400, height: 1600 };
+  const landscape = project(content, { background: { href: await raster(page, content), ...content } });
+  await load(page, landscape);
+  await page.waitForFunction(() => document.querySelectorAll('#layer-cones > g').length === 3);
+
+  // A saved crane opens exactly as saved: no migration of its extension.
+  const saved = JSON.parse(await download(page, 'action-save-project'));
+  const savedCrane = saved.cameras.find((c) => c.id === crane.id);
+  for (const key of ['reach', 'reachMin', 'reachMax', 'tail', 'heading', 'x', 'y']) assert.equal(savedCrane[key], crane[key], 'saved crane ' + key + ' unchanged');
+  assert.deepEqual(savedCrane.grip, {}, 'saved crane grip unchanged');
+
+  // Coverage starts at the head at the current extension, not at the post.
+  let origin = await coneOrigin(page, 1);
+  near(origin.x, crane.x + crane.reach * PX, 0.2, 'crane lens origin x at stored reach');
+  near(origin.y, crane.y, 0.2, 'crane lens origin y at stored reach');
+  origin = await coneOrigin(page, 2);
+  near(origin.x, jib.x - jib.reach * PX, 0.2, 'jib lens origin at its fixed length');
+  assert.equal(await page.locator('#layer-symbols [data-ghost="full-extension"]').count() > 0, true, 'full extension drawn as a phantom position');
+
+  // Telescoping by dragging the head: clamped, pivot and heading untouched.
+  await select(page, '2');
+  assert.equal(await page.locator('#cam-reach').inputValue(), '2.6');
+  const grip = await page.locator('#layer-handles [data-role="telescope"]').boundingBox();
+  assert.ok(grip, 'telescope grip drawn for the editor');
+  const gx = grip.x + grip.width / 2, gy = grip.y + grip.height / 2;
+  await page.mouse.move(gx, gy); await page.mouse.down();
+  await page.mouse.move(gx + 40, gy + 30, { steps: 4 });
+  const mid = Number(await page.locator('#cam-reach').inputValue());
+  assert.ok(mid > 2.6 && mid < 13.72, 'intermediate extension ' + mid);
+  assert.match(await page.locator('#layer-handles [data-live="telescope"] text').textContent(), /^\d+(\.\d+)? m$/, 'live extension dimension');
+  await page.mouse.move(gx + 4000, gy, { steps: 4 });
+  assert.equal(await page.locator('#cam-reach').inputValue(), '13.72', 'clamped to maximum');
+  await page.mouse.move(gx - 4000, gy, { steps: 4 });
+  assert.equal(await page.locator('#cam-reach').inputValue(), '2.6', 'clamped to minimum');
+  await page.mouse.move(gx + 4000, gy, { steps: 4 });
+  await page.mouse.up();
+  assert.equal(await page.locator('#layer-handles [data-live="telescope"]').count(), 0, 'live dimension cleared on release');
+  assert.equal(await page.locator('#cam-heading').inputValue(), '90', 'heading unchanged by telescoping');
+  origin = await coneOrigin(page, 1);
+  near(origin.x, crane.x + 13.72 * PX, 0.2, 'lens origin follows the head to full extension');
+  assert.equal(await page.locator('#layer-symbols [data-ghost="full-extension"]').count(), 0, 'no phantom when fully extended');
+  const after = JSON.parse(await download(page, 'action-save-project')).cameras.find((c) => c.id === crane.id);
+  assert.equal(after.reach, 13.72, 'drag is saved like an inspector edit');
+  assert.equal(after.x, crane.x); assert.equal(after.y, crane.y);
+
+  // A new crane is placed at full extension, even after a retracted one.
+  await page.locator('#cam-reach').fill('3'); await page.locator('#cam-reach').blur();
+  assert.equal(await page.locator('#cam-reach').inputValue(), '3');
+  await page.locator('[data-mount="crane"]').click();
+  const plan = await page.locator('#plan').boundingBox();
+  await page.mouse.click(plan.x + plan.width * 0.3, plan.y + plan.height * 0.2);
+  assert.equal(await page.locator('#cam-reach').inputValue(), await page.locator('#cam-reach-max').inputValue(), 'new crane at maximum extension');
+
+  // Sheet: scale bar and card off the drawing and off each other.
+  let boxes = await sheetBoxes(page);
+  assertSheet(boxes);
+  assert.ok(boxes.card.x >= content.width || boxes.card.y >= content.height, 'card in a strip beside or below the drawing');
+  const svgOut = await download(page, 'action-export-svg');
+  const viewBox = svgOut.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number);
+  near(viewBox[0], boxes.sheet.x, 0.01, 'export starts at the paper edge');
+  near(viewBox[2], boxes.sheet.w, 0.01, 'export spans the whole sheet');
+  assert.match(svgOut, /clip-path="url\(#drawing-clip\)"/, 'coverage clipped to the drawing in the export');
+
+  // Portrait studio: the strip moves to the foot.
+  const portraitContent = { width: 1200, height: 1800 };
+  await load(page, project(portraitContent, { background: { href: await raster(page, portraitContent), ...portraitContent } }));
+  boxes = await sheetBoxes(page);
+  assertSheet(boxes);
+  assert.ok(boxes.card.y >= portraitContent.height, 'portrait drawing takes a foot strip');
+
+  await page.context().close();
+
+  // Small venue, no base drawing, untrusted scale: no scale bar, card still clear.
+  // A file without a base drawing keeps a drawing already open, so this needs a fresh page.
+  const study = await open();
+  await study.goto(url);
+  await load(study, { ...project({ width: 400, height: 300 }), calibrated: false, scaleEvidence: { status: 'uncalibrated' }, cameras: [tripod] });
+  boxes = await sheetBoxes(study);
+  assertSheet(boxes, { scale: false });
+  await study.context().close();
+
+  // Read-only public viewer: crane renders, no telescope grip.
+  manifest = { format: 'sightline-live/1', publication: 'public-view/1', projectId: viewId, sequence: 1, publishedAt: '2026-01-01T00:00:00Z', viewKind: 'position-study',
+    project: { ...project({ width: 2400, height: 1600 }), previs: { registration: { x: 0, y: 0, z: 0, rotation: 0 }, target: [10, 10, 1.5] } }, assets: {} };
+  const viewer = await open();
+  await viewer.goto(`${url}#project=${viewId}`);
+  await viewer.waitForFunction(() => document.getElementById('live-status').dataset.state === 'ready');
+  await viewer.waitForFunction(() => document.querySelectorAll('#layer-cones > g').length === 3);
+  await select(viewer, '2');
+  assert.equal(await viewer.locator('#layer-handles [data-role="telescope"]').count(), 0, 'no telescope grip for a read-only viewer');
+  // A published position study carries no base drawing, so its scale is not
+  // trusted and the sheet has a card but no graphic scale.
+  assertSheet(await sheetBoxes(viewer), { scale: false });
+  await viewer.context().close();
+
+  assert.deepEqual(errors, []);
+  console.log('Crane extension, telescope drag, sheet strip and public view: passed');
+} finally {
+  await browser.close();
+  await new Promise((resolve) => server.close(resolve));
+}

@@ -22,4 +22,12 @@ assert.deepEqual(G.systemOptions({mount:'ped'}).map(x=>x.id),['','vinten-hp419']
 assert.ok(G.systemOptions({mount:'ped',grip:osprey}).some(x=>x.id===osprey.system));
 assert.equal(G.profile({mount:'ped'}).system,'');
 assert.equal(G.profile({mount:'ped',grip:osprey}).system,'vinten-osprey');
+// A telescopic arm puts its head at the current extension, and its rear arm
+// does not telescope: the tail is the same at every extension.
+const retracted={...legacy,reach:2,reachMin:2,reachMax:14};
+assert.equal(G.boom(retracted).reach,2);assert.equal(G.boom({...retracted,reach:14}).reach,14);
+assert.equal(G.boom(retracted).tail,G.boom({...retracted,reach:14}).tail);
+near(G.boom({...c,grip:{...c.grip,boomLength:2}}).tail,G.boom({...c,grip:{...c.grip,boomLength:14}}).tail);
+near(G.boom({...c,grip:{...c.grip,boomLength:14}}).reach,7);
+assert.equal(G.boom({...c,grip:{...c.grip,boomLength:15}}).valid,false,'extension beyond the configured maximum is rejected');
 console.log('Grip assembly and nominal/spatial boom tests passed');
