@@ -1542,11 +1542,13 @@
   // fields. Key rows and captioned fields are 9 mm, the title block's row
   // pitch, so beside the block the panel's ruled lines keep to its grid. A
   // row that must wrap its camera numbers, and a notes field longer than
-  // one note, grows in steps of half a row (lines 4 mm apart).
+  // one note, grows in steps of half a row (lines 4 mm apart). The panel
+  // abuts the title block (gap 0), so the two read as one assembly, and a
+  // scale bar at its head stands 5 mm above the key.
   // Each key entry leads with its rig's approved pictogram, 8 by 6 mm (the
   // registry's 64 by 48 view box), 1.5 mm in from the cell's rule and 1.5 mm
   // before its label. Drawing and measuring use the same figures.
-  const PANEL = { w: 180, scale: 12, row: 9, step: 4.5, line: 4, field: 9, gap: 5, icon: { inset: 1.5, w: 8, h: 6, gap: 1.5 } };
+  const PANEL = { w: 180, scale: 12, head: 5, row: 9, step: 4.5, line: 4, field: 9, gap: 0, icon: { inset: 1.5, w: 8, h: 6, gap: 1.5 } };
 
   // The plan's own extent beyond the drawing (badges, symbols, dimensions),
   // in drawing units, measured after each render so the fit can include it.
@@ -1656,13 +1658,24 @@
     return { entries, rows, heights, h: heights.reduce((a, b) => a + b, 0) };
   }
 
-  // The sheet's numbered notes, in order: the two standing notes, then the
-  // operator's own, one per line of Sheet notes, each verbatim.
+  // The Rev. cell is 15 mm wide: it holds the revision's code, the text
+  // before the first " · ". A revision with a description after the code is
+  // printed in full, verbatim, as a note, so nothing of it is cut.
+  function revisionCode(revision) {
+    const at = revision.indexOf(' · ');
+    return at === -1 ? revision : revision.slice(0, at);
+  }
+
+  // The sheet's numbered notes, in order: the two standing notes, the full
+  // revision when the Rev. cell holds only its code, then the operator's
+  // own, one per line of Sheet notes, each verbatim.
   function sheetNotes() {
     const notes = [
       { text: 'CAMERA PLACEMENT AND POSE REQUIRE REVIEW', weight: 600 },
       { text: 'GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL', weight: 500 }
     ];
+    const revision = el('meta-revision').value.trim();
+    if (revisionCode(revision) !== revision) notes.push({ text: revision, weight: 500 });
     for (const line of el('meta-notes').value.split('\n')) {
       if (line.trim()) notes.push({ text: line.trim(), weight: 500 });
     }
@@ -1683,11 +1696,31 @@
     return fields;
   }
 
-  function panelSize(trusted) {
+  // The panel's size with the scale bar at its head, or without it when
+  // the bar stands outboard or the scale is not trusted.
+  function panelSize(withScale) {
     const key = keyLayout(), fields = panelFields();
-    const scale = trusted ? PANEL.scale : 0;
+    const scale = withScale ? PANEL.scale : 0;
     const below = fields.reduce((sum, field) => sum + field.h, 0);
-    return { w: PANEL.w, h: (scale ? scale + PANEL.gap : 0) + key.h + below, scale, key: key.h, rows: key.rows, layout: key, fields };
+    return { w: PANEL.w, h: (scale ? scale + PANEL.head : 0) + key.h + below, scale, key: key.h, rows: key.rows, layout: key, fields };
+  }
+
+  // The graphic scale at a ratio, in millimetres on the sheet: four major
+  // divisions of a one, two or five multiple of metres, the largest whose
+  // majors stay within 120 mm, and a subdivided extension left of zero. The
+  // lead keeps the figure centred over the left end clear of whatever stands
+  // left of the bar; the width runs to the right edge of the last figure.
+  const tidyFigure = (value) => Number(value.toFixed(3)).toString();
+  function scaleBarSpan(ratio) {
+    const majors = 4, mmPerMetre = 1000 / ratio;
+    const ideal = 120 / (majors * mmPerMetre);
+    const magnitude = 10 ** Math.floor(Math.log10(ideal));
+    const normalised = ideal / magnitude;
+    const step = (normalised >= 5 ? 5 : normalised >= 2 ? 2 : 1) * magnitude;
+    const unit = step * mmPerMetre, barLength = unit * majors;
+    const lead = Math.max(1.2, measureText(tidyFigure(step), 600, 2.5) / 2 + 1);
+    const width = lead + unit + barLength + measureText(tidyFigure(step * majors), 600, 2.5) / 2;
+    return { majors, step, unit, barLength, lead, width, height: 13.5 };
   }
 
   // A saved ratio outside the ISO 5455 list (1:25 or 1:250 from earlier
@@ -1697,7 +1730,19 @@
     return ratio > 0 && !STANDARD_RATIOS.includes(ratio) ? ratio : null;
   }
 
+  // The scale bar stands outboard, in the bottom left corner of the frame
+  // on the same baseline as the panel's foot, when the band arrangement
+  // leaves room for it there; otherwise (A3, A4, or the column) it stays at
+  // the head of the panel. Outboard, the panel loses the bar's height.
   function sheetFor(paperId, setting) {
+    if (Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) {
+      const out = arrangeSheet(paperId, setting, true);
+      if (out.scaleBar?.outboard && out.panel.x - SHEET.gap - out.scaleBar.x >= scaleBarSpan(out.ratio).width) return out;
+    }
+    return arrangeSheet(paperId, setting, false);
+  }
+
+  function arrangeSheet(paperId, setting, outboard) {
     const paper = paperId in PAPERS ? paperId : 'A3';
     const [W, H] = PAPERS[paper];
     const frame = { x: SHEET.filing, y: SHEET.border, w: W - SHEET.filing - SHEET.border, h: H - 2 * SHEET.border };
@@ -1705,29 +1750,43 @@
     // The title block's right and bottom edges are the frame itself.
     const block = { x: right - SHEET.block.w, y: bottom - SHEET.block.h, w: SHEET.block.w, h: SHEET.block.h };
     const trusted = Spatial.trusted(state.scaleEvidence, state.pxPerMetre);
-    const size = panelSize(trusted);
+    const headed = panelSize(trusted), size = outboard ? panelSize(false) : headed;
     const extent = drawingExtent();
     const inner = { x: frame.x + SHEET.clear, y: frame.y + SHEET.clear };
     const arrangements = [];
     // (a) A column on the right: the panel stands on the title block and the
-    // drawing takes the frame to the left of both.
-    const column = { x: block.x, y: block.y - SHEET.gap - size.h, w: size.w, h: size.h };
+    // drawing takes the frame to the left of both. The scale bar stays at
+    // the head of the panel.
+    const column = { x: block.x, y: block.y - PANEL.gap - headed.h, w: headed.w, h: headed.h };
     if (column.y >= inner.y && block.x - SHEET.gap > inner.x) {
-      arrangements.push({ side: 'column', panel: column,
+      arrangements.push({ side: 'column', panel: column, size: headed, scaleBar: trusted ? { x: column.x, y: column.y, outboard: false } : null,
         area: { x: inner.x, y: inner.y, w: block.x - SHEET.gap - inner.x, h: bottom - SHEET.clear - inner.y } });
     }
     // (b) A band along the foot: the panel beside the title block where the
     // sheet is wide enough, stacked on it otherwise (A4), and the drawing
     // takes the full width of the frame above the band. Beside the block
-    // the panel stands on the frame like the block, so its notes row is the
-    // block's bottom row and its key rows continue the block's 9 mm grid.
-    const beside = block.x - SHEET.gap - size.w >= inner.x;
+    // the panel stands on the frame like the block, so its fields end on
+    // the block's bottom edge and its rules keep to the block's row grid.
+    // An outboard scale bar sits 10 mm in from the frame, its lettering's
+    // baseline 2.5 mm above the frame's bottom edge.
+    const beside = block.x - PANEL.gap - size.w >= inner.x;
     const band = beside
-      ? { x: block.x - SHEET.gap - size.w, y: bottom - size.h, w: size.w, h: size.h }
-      : { x: block.x, y: block.y - SHEET.gap - size.h, w: size.w, h: size.h };
-    const top = Math.min(block.y, band.y) - SHEET.gap;
-    arrangements.push({ side: 'band', panel: band,
+      ? { x: block.x - PANEL.gap - size.w, y: bottom - size.h, w: size.w, h: size.h }
+      : { x: block.x, y: block.y - PANEL.gap - size.h, w: size.w, h: size.h };
+    const bar = !trusted ? null : outboard && beside
+      ? { x: frame.x + SHEET.clear, y: bottom - 13.5, outboard: true }
+      : { x: band.x, y: band.y, outboard: false };
+    const top = Math.min(block.y, band.y, bar?.outboard ? bar.y : Infinity) - SHEET.gap;
+    arrangements.push({ side: 'band', panel: band, size: outboard && beside ? size : headed, scaleBar: bar,
       area: { x: inner.x, y: inner.y, w: right - SHEET.clear - inner.x, h: Math.max(1, top - inner.y) } });
+    if (!beside && outboard) {
+      // Stacked on the block there is no room beside the panel: the bar
+      // stays at its head.
+      const last = arrangements[arrangements.length - 1];
+      last.panel = { x: block.x, y: block.y - PANEL.gap - headed.h, w: headed.w, h: headed.h };
+      last.scaleBar = { x: last.panel.x, y: last.panel.y, outboard: false };
+      last.area.h = Math.max(1, Math.min(block.y, last.panel.y) - SHEET.gap - inner.y);
+    }
 
     // Drawing millimetres per drawing unit: from the ratio on a trusted scale,
     // from the free area otherwise.
@@ -1754,10 +1813,22 @@
       pick = holding(s) || widest;
       fits = holds(pick, s);
     }
-    const dx = pick.area.x + (pick.area.w - extent.w * s) / 2 - extent.x * s;
-    const dy = pick.area.y + (pick.area.h - extent.h * s) / 2 - extent.y * s;
+    // The drawing (the crop, or the whole base drawing) is centred in the
+    // free area, so its clearances match left and right, top and bottom. A
+    // badge or symbol beyond its edge moves it only as far as it takes to
+    // keep that annotation inside the free area too; where the plan's whole
+    // extent cannot fit, the extent is centred instead.
+    const v = underlayRect();
+    const centre = (start, room, vStart, vSize, eStart, eSize) => {
+      const at = start + (room - vSize * s) / 2 - vStart * s;
+      const lo = start - eStart * s, hi = start + room - (eStart + eSize) * s;
+      return lo <= hi + 1e-9 ? clamp(at, lo, Math.max(lo, hi)) : start + (room - eSize * s) / 2 - eStart * s;
+    };
+    const dx = centre(pick.area.x, pick.area.w, v.x, v.w, extent.x, extent.w);
+    const dy = centre(pick.area.y, pick.area.h, v.y, v.h, extent.y, extent.h);
     return {
-      paper, W, H, landscape: W > H, frame, block, panel: pick.panel, area: pick.area, side: pick.side, size,
+      paper, W, H, landscape: W > H, frame, block, panel: pick.panel, area: pick.area, side: pick.side, size: pick.size,
+      scaleBar: pick.scaleBar,
       trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent,
       drawing: (() => { const v = underlayRect(); return { x: dx + v.x * s, y: dy + v.y * s, w: v.w * s, h: v.h * s }; })()
     };
@@ -3214,6 +3285,10 @@
     // reference border to 10 mm inside the frame (ISO 5457 4.3). The inner
     // part is left out where the title block or the panel stands.
     const furniture = [layout.block, layout.panel];
+    if (layout.scaleBar?.outboard && layout.ratio) {
+      const span = scaleBarSpan(layout.ratio);
+      furniture.push({ x: layout.scaleBar.x, y: layout.scaleBar.y, w: span.width, h: span.height });
+    }
     const clearOf = (x1, y1, x2, y2) => !furniture.some((r) =>
       Math.max(x1, x2) > r.x && Math.min(x1, x2) < r.x + r.w && Math.max(y1, y2) > r.y && Math.min(y1, y2) < r.y + r.h);
     for (const [x0, y0, x1, y1, x2, y2] of [
@@ -3235,10 +3310,11 @@
     }
 
     // Metric reference graduation in the filing border, 100 mm in 10 mm steps
-    // and without figures, centred on the left centring mark. A rule laid on it
+    // and without figures, centred on the left centring mark and abutting the
+    // grid reference band. A rule laid on it
     // shows at once whether the sheet was printed at 100 %.
     const graduation = g.appendChild(create('g', { 'data-sheet': 'graduation' }));
-    const gx = SHEET.filing - band - 5;
+    const gx = SHEET.filing - band;
     sheetLine(graduation, gx, cy - 50, gx, cy + 50, SHEET.graduation);
     for (let i = 0; i <= 10; i += 1) sheetLine(graduation, gx - 5, cy - 50 + i * 10, gx, cy - 50 + i * 10, SHEET.graduation);
 
@@ -3262,28 +3338,18 @@
   function renderScaleBar() {
     const layout = sheetLayout();
     const g = prepareSheetLayer(layers.scalebar, layout);
-    if (!layout.trusted || !layout.size.scale) return;
+    if (!layout.trusted || !layout.scaleBar) return;
 
     // A drawn graphic scale survives resizing, photocopying and screenshotting in
     // a way a stated ratio does not, which is why every drawing carries one. The
     // subdivided extension left of zero is what makes it readable to a fifth of a
     // major division without any instrument other than the eye.
-    const majors = 4;
-    const mmPerMetre = 1000 / layout.ratio;
     // Snapping to a one, two or five multiple guarantees a round division the
-    // eye can subdivide. The step is the largest such value whose four majors
-    // stay within 120 mm on paper, so the bar always fits the panel.
-    const ideal = 120 / (majors * mmPerMetre);
-    const magnitude = 10 ** Math.floor(Math.log10(ideal));
-    const normalised = ideal / magnitude;
-    const step = (normalised >= 5 ? 5 : normalised >= 2 ? 2 : 1) * magnitude;
-    const tidy = (value) => Number(value.toFixed(3)).toString();
-
-    const unit = step * mmPerMetre, barLength = unit * majors, height = 2;
-    // The bar starts far enough in that the figure centred over its left end
-    // keeps clear of whatever stands left of the panel, the frame on A4.
-    const lead = Math.max(1.2, measureText(tidy(step), 600, 2.5) / 2 + 1);
-    const p = layout.panel, zero = p.x + lead + unit, top = p.y + 4.5;
+    // eye can subdivide (scaleBarSpan). The bar starts far enough in that the
+    // figure centred over its left end keeps clear of whatever stands left
+    // of it, the frame on A4.
+    const { majors, step, unit, barLength, lead } = scaleBarSpan(layout.ratio), height = 2, tidy = tidyFigure;
+    const p = layout.scaleBar, zero = p.x + lead + unit, top = p.y + 4.5;
     const group = g.appendChild(create('g', { 'data-sheet': 'scale' }));
     const segment = (x, width, filled) => group.appendChild(create('rect', {
       x, y: top, width, height, fill: filled ? SHEET_INK : '#ffffff', stroke: SHEET_INK, 'stroke-width': SHEET.fine
@@ -3349,27 +3415,26 @@
     sheetText(block, el('meta-venue').value.trim() || 'Venue', b.x + owner + 1.2, b.y + 33.8, Math.min(3.5, below),
       { width: 107.6, field: 'Supplementary title' });
     field(owner, 36, 38, 'Identification number', '', 3.5);
-    field(108, 36, 15, 'Rev.', el('meta-revision').value.trim());
+    field(108, 36, 15, 'Rev.', revisionCode(el('meta-revision').value.trim()));
     field(123, 36, 34, 'Date of issue', el('meta-date').value.trim());
     field(157, 36, 23, 'Sheet', '1/1');
 
-    // The legal owner's field may hold a logotype (ISO 7200 5.1.2). Without a
-    // client logo it carries the Thåst Works logo; with one, the client's logo
-    // fills it and the Thåst Works logo stands in a responsible department row
-    // above it, as the issuing office.
+    // The legal owner's field may hold a logotype (ISO 7200 5.1.2), and the
+    // standard's own examples leave that cell without a caption. Without a
+    // client logo it carries the Thåst Works logo, centred in the cell; with
+    // one, the client's logo fills the rows below a responsible department
+    // row in which the Thåst Works logo stands as the issuing office.
     if (state.logo) {
       rule(0, 9, owner, 9);
       caption(0, 0, owner - 14, 'Responsible dept.');
       worksLogo(block, b.x + owner - 1.5 - 6 * WORKS_LOGO.aspect, b.y + 1.5, 6);
-      caption(0, 9, owner, 'Legal owner');
       block.appendChild(create('image', {
-        href: state.logo.href, x: b.x + 2, y: b.y + 13.5, width: owner - 4, height: 45 - 13.5 - 2,
+        href: state.logo.href, x: b.x + 2, y: b.y + 11, width: owner - 4, height: 45 - 11 - 2,
         preserveAspectRatio: 'xMidYMid meet', 'data-sheet': 'client-logo'
       }));
     } else {
-      caption(0, 0, owner, 'Legal owner');
       const h = 15, w = h * WORKS_LOGO.aspect;
-      worksLogo(block, b.x + (owner - w) / 2, b.y + 4 + (45 - 4 - h) / 2, h);
+      worksLogo(block, b.x + (owner - w) / 2, b.y + (45 - h) / 2, h);
     }
     sheetRect(block, b, SHEET.frame);
   }
@@ -3381,7 +3446,7 @@
   // block's own caption and value lettering.
   function renderPanel(g, layout) {
     const p = layout.panel, size = layout.size, plan = size.layout;
-    let y = p.y + (size.scale ? size.scale + PANEL.gap : 0);
+    let y = p.y + (size.scale ? size.scale + PANEL.head : 0);
     const ruled = { x: p.x, y, w: p.w, h: p.y + p.h - y };
     g.appendChild(create('rect', { x: ruled.x, y: ruled.y, width: ruled.w, height: ruled.h, fill: '#ffffff', stroke: 'none', 'data-sheet': 'panel' }));
     if (plan.entries.length) {
@@ -3429,7 +3494,9 @@
       }
       y += field.h;
     }
-    sheetRect(g, ruled, SHEET.thin, { 'data-sheet': 'panel-outline' });
+    // The outline is the frame's weight, like the title block's, so the two
+    // read as one assembly; the rules between sections stay thin.
+    sheetRect(g, ruled, SHEET.frame, { 'data-sheet': 'panel-outline' });
   }
 
   /* Chrome --------------------------------------------------------------- */
@@ -4081,13 +4148,15 @@
   // the length of a building and both ends cannot be on screen at a useful zoom.
   const CLICK_TOLERANCE = 4;
 
-  // The title block, the panel and the borders are sheet furniture, not
-  // floor: a position placed on them would be printed over them, so a click
-  // there places nothing.
+  // The title block, the panel, an outboard scale bar and the borders are
+  // sheet furniture, not floor: a position placed on them would be printed
+  // over them, so a click there places nothing.
   function onTitleStrip(world) {
     const layout = sheetLayout(), x = world.x * layout.s + layout.dx, y = world.y * layout.s + layout.dy;
     const within = (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-    return !within(layout.frame) || within(layout.block) || within(layout.panel);
+    const bar = layout.scaleBar?.outboard ? scaleBarSpan(layout.ratio) : null;
+    return !within(layout.frame) || within(layout.block) || within(layout.panel) ||
+      Boolean(bar && within({ x: layout.scaleBar.x, y: layout.scaleBar.y, w: bar.width, h: bar.height }));
   }
 
   function performModeClick(world) {
@@ -4716,16 +4785,17 @@
     render();
   });
 
-  for (const id of ['meta-production', 'meta-venue', 'meta-date', 'meta-revision', 'meta-author']) {
+  for (const id of ['meta-production', 'meta-venue', 'meta-date', 'meta-author']) {
     el(id).addEventListener('input', () => {
       renderTitleBlock();
       updatePlotReadout();
       scheduleAutosave();
     });
   }
-  // The client and the notes add or grow fields in the panel, which moves
-  // the free area and can change the scale, so the whole sheet is laid out.
-  for (const id of ['meta-client', 'meta-notes']) el(id).addEventListener('input', render);
+  // The client, the notes and a revision with a description add or grow
+  // fields in the panel, which moves the free area and can change the
+  // scale, so the whole sheet is laid out.
+  for (const id of ['meta-revision', 'meta-client', 'meta-notes']) el(id).addEventListener('input', render);
 
   el('sheet-paper').addEventListener('change', (e) => {
     state.sheet.paper = e.target.value;
