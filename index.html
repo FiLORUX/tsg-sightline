@@ -3141,9 +3141,12 @@
 
     // Size designation in the bottom border at the right corner (ISO 5457
     // 3.1), and the application's name beside it, the way a CAD sheet names
-    // the system it was plotted from.
-    const foot = H - 1.5;
-    const size = sheetText(g, layout.paper, right - 2, foot, 3.5, { anchor: 'end', weight: 600 });
+    // the system it was plotted from. Both stand in the outer 5 mm of the
+    // border, below the grid references, on a baseline 2.5 mm from the
+    // trimmed edge: a roll plotter's trim is often 1 to 2 mm out, and at
+    // 1.5 mm the lettering could be cut away with the margin.
+    const foot = H - 2.5;
+    const size = sheetText(g, layout.paper, right - 2, foot, 2.5, { anchor: 'end', weight: 600 });
     size.setAttribute('data-sheet', 'size');
     const toolEnd = right - 2 - textWidth(size) - 5;
     const tool = sheetText(g, 'TSG SIGHTLINE', toolEnd, foot, 1.8, { anchor: 'end', weight: 600 });

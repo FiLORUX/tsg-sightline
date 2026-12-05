@@ -93,6 +93,9 @@ const sheet = (page) => page.evaluate(() => {
     centring: [...layer.querySelectorAll('[data-sheet="centring"]')].map((n) => +n.getAttribute('stroke-width')),
     trims: layer.querySelectorAll('[data-sheet="trim"]').length,
     size: layer.querySelector('[data-sheet="size"]')?.textContent,
+    // Lowest baseline of the lettering in the bottom border.
+    footBaseline: Math.max(...['size', 'tool'].map((k) => +layer.querySelector(`[data-sheet="${k}"]`).getAttribute('y'))),
+    footTop: Math.min(...['size', 'tool'].map((k) => { const n = layer.querySelector(`[data-sheet="${k}"]`); const c = document.createElement('canvas').getContext('2d'); c.font = `500 100px ${n.getAttribute('font-family')}`; return +n.getAttribute('y') - +n.getAttribute('font-size') * c.measureText('H').actualBoundingBoxAscent / 100; })),
     gridLabels: [...layer.querySelectorAll('[data-sheet="grid"] text')].map((n) => n.textContent),
     // Capital height of the font the stack resolves to, measured as the page does.
     gridHeight: +layer.querySelector('[data-sheet="grid"] text').getAttribute('font-size') * (() => {
@@ -166,6 +169,8 @@ try {
     assert.deepEqual(s.centring, [0.7, 0.7, 0.7, 0.7], paper + ' four centring marks at 0.7 mm');
     assert.equal(s.trims, 4, paper + ' trimming marks in four corners');
     assert.equal(s.size, paper, paper + ' size designation');
+    assert.ok(H - s.footBaseline >= 2.5 - 1e-6, paper + ' border lettering 2.5 mm or more from the trimmed edge');
+    assert.ok(s.footTop >= H - 5 - 1e-6, paper + ' border lettering below the grid reference band');
     near(s.gridHeight, 3.5, 1e-6, paper + ' grid lettering 3.5 mm');
     assert.ok(!s.gridLabels.includes('I') && !s.gridLabels.includes('O'), paper + ' grid letters skip I and O');
     near(s.block.w, 180, 1e-6, paper + ' title block 180 mm wide');
