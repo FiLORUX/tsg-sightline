@@ -90,4 +90,23 @@ assert.deepEqual(plain(context.sheetMissing), ['Ω'], 'unknown character recorde
 const d = letteringPath('L', 10, 20, 2.1);
 assert.equal(d, 'M10.4 17.9 L10.4 20 M10.4 20 L11.6 20', 'L drawn stroke by stroke at 0.1 mm per unit');
 assert.equal(letteringPath('R04 · 1:200', 5, 7, 2.5), letteringPath('R04 · 1:200', 5, 7, 2.5), 'same text, same path');
+// Cutting and wrapping work in whole characters: a character outside the
+// Basic Multilingual Plane is never split into a lone surrogate, which the
+// output panel would name as a broken character.
+const sheetTextSource = html.slice(html.indexOf('  function sheetText('), html.indexOf('  // The owner\'s logo at a given height'));
+const wrapSource = html.slice(html.indexOf('  const NOTE_HEIGHT = 2.5;'), html.indexOf('  // The captioned fields below the key'));
+assert.ok(sheetTextSource.length > 100 && wrapSource.length > 100, 'sheetText and wrapNote found');
+const made = [];
+const cutContext = {
+  sheetMissing: [], sheetOverflow: [], LETTERING: [1.8, 2.5, 3.5, 5], SHEET_INK: '#000000',
+  create: (tag, attrs) => ({ tag, attrs, dataset: {} }), parent: { appendChild: (n) => (made.push(n), n) }
+};
+vm.runInNewContext(html.slice(start, end) + sheetTextSource + wrapSource + '\nthis.api = { sheetText, wrapNote };', cutContext);
+const emoji = 'CAM \u{1F3A5}\u{1F3A5}\u{1F3A5}\u{1F3A5}';
+const cutNode = cutContext.api.sheetText(cutContext.parent, emoji, 0, 0, 2.5, { width: measureText('CAM ', 2.5) + 2.5, min: 2.5, field: 'Title' });
+const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+assert.ok(!lone.test(cutNode.attrs['aria-label']), 'cut text keeps whole characters: ' + JSON.stringify(cutNode.attrs['aria-label']));
+assert.ok(cutContext.sheetMissing.every((ch) => !lone.test(ch)), 'no half character named as missing');
+const wrapped = cutContext.api.wrapNote('', '\u{1F3A5}'.repeat(40), 20);
+assert.ok(wrapped.lines.length > 1 && wrapped.lines.every((line) => !lone.test(line)), 'a long word wraps between whole characters');
 console.log('Hershey lettering: data, notice, embedding, corrections and measurement passed');

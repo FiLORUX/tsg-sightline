@@ -1790,11 +1790,15 @@
       if (fits(candidate)) { line = candidate; continue; }
       if (line !== null) lines.push(line);
       line = word;
-      while (line.length > 1 && !fits(line)) {
-        let cut = line.length - 1;
-        while (cut > 1 && !fits(line.slice(0, cut))) cut -= 1;
-        lines.push(line.slice(0, cut));
-        line = line.slice(cut);
+      // A word too long for the line is broken between characters, never
+      // inside one: counted in code points, so a character outside the
+      // Basic Multilingual Plane is not split into two halves.
+      while (Array.from(line).length > 1 && !fits(line)) {
+        const chars = Array.from(line);
+        let cut = chars.length - 1;
+        while (cut > 1 && !fits(chars.slice(0, cut).join(''))) cut -= 1;
+        lines.push(chars.slice(0, cut).join(''));
+        line = chars.slice(cut).join('');
       }
     }
     lines.push(line ?? '');
@@ -3199,8 +3203,11 @@
       if (measureText(text, h) <= width) break;
     }
     if (measureText(shown, h) > width) {
-      let cut = text;
-      while (cut.length > 1 && measureText(cut.trimEnd() + '\u2026', h) > width) cut = cut.slice(0, -1);
+      // Cut a whole character at a time, so a surrogate pair is never split
+      // and named in the output panel as a broken character.
+      let cut = Array.from(text);
+      while (cut.length > 1 && measureText(cut.join('').trimEnd() + '\u2026', h) > width) cut = cut.slice(0, -1);
+      cut = cut.join('');
       shown = cut.trimEnd() + '\u2026';
       if (field && !sheetOverflow.some((o) => o.field === field)) sheetOverflow.push({ field, place });
     }
