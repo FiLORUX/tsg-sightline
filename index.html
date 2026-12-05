@@ -302,6 +302,10 @@
   #plan[data-align="new"] #layer-cones, #plan[data-align="new"] #layer-envelopes,
   #plan[data-align="new"] #layer-symbols, #plan[data-align="new"] #layer-badges { opacity: 0.25; }
   #plan[data-align="old"], #plan[data-align="new"] { cursor: crosshair; }
+  /* The placement notice sits where the alignment bar stands; it would
+     show through as a torn strip beside the bar, so it steps aside until
+     the bar closes. */
+  .plan-area:has(#align-bar:not([hidden])) #placement-notice { visibility: hidden; }
 
   #file-plan, #file-project, #file-logo { display: none; }
   #print-sheet { display: none; }
@@ -5741,7 +5745,10 @@
     const a = alignment, bar = el('align-bar');
     bar.hidden = !a;
     const modal = alignModal();
-    for (const selector of ['.panel', '.toolbar']) document.querySelector(selector).inert = modal;
+    // The previs pane edits the model registration and the selected
+    // position's pose, both of which the alignment snapshots and replaces,
+    // so it is held with the panel and the toolbar.
+    for (const selector of ['.panel', '.toolbar', '#previs-pane']) document.querySelector(selector).inert = modal;
     renderAlignOverlay();
     if (!a) return;
     const stage = a.stage, show = (id, on) => { el(id).hidden = !on; };

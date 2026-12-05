@@ -104,6 +104,8 @@ try {
     await page.locator('#align-start').click();
     assert.equal(await page.locator('.panel').evaluate((n) => n.inert), true, 'the panel is inert while aligning');
     assert.equal(await page.locator('.toolbar').evaluate((n) => n.inert), true, 'the toolbar is inert while aligning');
+    assert.equal(await page.locator('#previs-pane').evaluate((n) => n.inert), true, 'the previs pane is inert while aligning');
+    assert.equal(await page.locator('#placement-notice').evaluate((n) => getComputedStyle(n).visibility), 'hidden', 'the placement notice steps aside for the bar');
     assert.equal(await barText(page), 'Point 1 of 2: click it on the previous drawing.');
     assert.deepEqual(await visibleButtons(page), ['Undo', 'Cancel']);
     assert.equal(await page.locator('#align-undo').isDisabled(), true, 'nothing to undo before the first pick');
@@ -150,6 +152,8 @@ try {
     await page.locator('#align-done').click();
     assert.equal(await page.locator('#align-bar').isHidden(), true);
     assert.equal(await page.locator('.panel').evaluate((n) => n.inert), false);
+    assert.equal(await page.locator('#previs-pane').evaluate((n) => n.inert), false);
+    assert.equal(await page.locator('#placement-notice').evaluate((n) => getComputedStyle(n).visibility), 'visible', 'the placement notice returns');
     assert.equal(await page.locator('#plan').getAttribute('data-align'), null, 'no alignment attribute is left for an export to copy');
     assert.equal(await page.locator('#layer-align *:not(g)').count(), 0);
 
