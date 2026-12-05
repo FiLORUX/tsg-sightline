@@ -40,7 +40,7 @@ try {
   await page.locator('#file-project').setInputFiles({name:'synthetic.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
   await page.waitForFunction(()=>document.getElementById('chain-summary').textContent.includes('2 unique chains'));
   assert.match(await page.locator('#placement-notice').textContent(),/placement/i);
-  assert.match(await page.locator('#layer-titleblock').textContent(),/CAMERA PLACEMENT AND POSE REQUIRE REVIEW/);
+  assert.match(await page.locator('#layer-titleblock').evaluate(n=>[...n.querySelectorAll('[data-lettering]')].map(l=>l.getAttribute('aria-label')).join('\n')),/CAMERA PLACEMENT AND POSE REQUIRE REVIEW/);
   await page.locator('#action-previs').click();
   await page.waitForFunction(()=>document.getElementById('previs-info').textContent.includes('there are no walls'));
   assert.match(await page.locator('#previs-status').textContent(),/No venue model/);
