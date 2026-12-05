@@ -24,6 +24,19 @@ export function publicEdit(input){
   applyLiveEdit({format:'sightline-live/1',sequence:1,project:{}},edit,0);
   return edit;
 }
+// The base drawing's crop and its reference line travel with the public
+// view, so it shows the same part of the drawing as the owner's sheet. Only
+// those two members are kept; anything else nested under it is dropped.
+function publicUnderlay(u){
+  if(!u||typeof u!=='object'||Array.isArray(u))return {};
+  const out={};
+  for(const k of Object.keys(u)){
+    const c=u[k];
+    if(k==='crop'&&c&&typeof c==='object'&&['x','y','width','height'].every(n=>Number.isSafeInteger(c[n])&&c[n]>=0&&c[n]<=100000))out.crop={x:c.x,y:c.y,width:c.width,height:c.height};
+    else if(k==='reference'&&typeof c==='string')out.reference=c.slice(0,256);
+  }
+  return Object.keys(out).length?{underlay:out}:{};
+}
 export function publicProject(p){
   if(!p||!/^camera-plan\/[1-6]$/.test(p.format)||!number(p.content?.width,1,100000)||!number(p.content?.height,1,100000)||!number(p.pxPerMetre,.001,100000))throw Error('Invalid drawing frame');
   const meta={production:str(p.meta?.production)||'Untitled project',venue:str(p.meta?.venue),date:str(p.meta?.date,32),revision:str(p.meta?.revision,32)||'A',author:str(p.meta?.author)};
@@ -33,7 +46,7 @@ export function publicProject(p){
   const calibrated=Boolean(p.calibrated)&&status!=='uncalibrated';
   return {format:p.format,meta,content:{width:p.content.width,height:p.content.height},pxPerMetre:p.pxPerMetre,calibrated,scaleEvidence:calibrated?{status,method:'Published drawing reference',source:'Published scale evidence',pxPerMetre:p.pxPerMetre}:null,
     ...publicEdit({...p,dimensions:p.dimensions||[],nextNumber:p.nextNumber||p.cameras?.length+1,sheet:p.sheet||{paper:'A3',ratio:'fit'}}),
-    previs:{registration:{...pick(p.previs?.registration,'x y z rotation'),confirmed:false},target:Array.isArray(p.previs?.target)&&p.previs.target.length===3&&p.previs.target.every(v=>number(v,-1e6,1e6))?p.previs.target:[0,0,1.5]},background:null,vector:null,logo:null};
+    previs:{registration:{...pick(p.previs?.registration,'x y z rotation'),confirmed:false},target:Array.isArray(p.previs?.target)&&p.previs.target.length===3&&p.previs.target.every(v=>number(v,-1e6,1e6))?p.previs.target:[0,0,1.5]},...publicUnderlay(p.underlay),background:null,vector:null,logo:null};
 }
 // Stable public codes only. A declaration is not a completeness guarantee.
 export const GEOMETRY_LIMITATION_CODES=Object.freeze([

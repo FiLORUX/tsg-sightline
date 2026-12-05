@@ -372,15 +372,16 @@
         </pattern>
       </defs>
       <clipPath id="drawing-clip" clipPathUnits="userSpaceOnUse"><rect id="drawing-clip-rect"></rect></clipPath>
+      <clipPath id="underlay-clip" clipPathUnits="userSpaceOnUse"><rect id="underlay-clip-rect"></rect></clipPath>
       <g id="viewport">
         <g id="layer-paper">
           <rect id="sheet-rect" fill="#f4f2ec"></rect>
           <g id="layer-sheet" pointer-events="none"></g>
           <rect id="paper-rect" fill="#f4f2ec"></rect>
-          <rect id="paper-grid" fill="url(#grid-coarse)"></rect>
+          <rect id="paper-grid" fill="url(#grid-coarse)" clip-path="url(#underlay-clip)"></rect>
         </g>
-        <image id="layer-background" preserveAspectRatio="none"></image>
-        <g id="layer-vector" pointer-events="none"></g>
+        <image id="layer-background" preserveAspectRatio="none" clip-path="url(#underlay-clip)"></image>
+        <g id="layer-vector" pointer-events="none" clip-path="url(#underlay-clip)"></g>
         <g id="layer-cones" pointer-events="none" clip-path="url(#drawing-clip)"></g>
         <g id="layer-envelopes" pointer-events="none" clip-path="url(#drawing-clip)"></g>
         <g id="layer-symbols"></g>
@@ -553,6 +554,9 @@
         <button id="action-clear-plan">Remove plan</button>
       </div>
       <input type="file" id="file-plan" accept="image/*,.dxf">
+      <div id="underlay-controls" hidden>
+        <div class="readout" id="readout-crop"></div>
+      </div>
       <div id="vector-controls" hidden>
         <div class="field" style="margin-top:12px">
           <label for="vector-units">Drawing units in the DXF</label>
@@ -1290,6 +1294,9 @@
     rubber: { start: null, end: null },
     plotRatio: null,
     vector: null,
+    // The base drawing's crop and reference, exactly as the project file
+    // holds them; null when the project has neither.
+    underlay: null,
     logo: null,
     sheet: { paper: 'A3', ratio: 'fit' },
     view: { x: 0, y: 0, k: 1 }
@@ -1541,11 +1548,37 @@
     plotExtent = box && { x: Math.floor(box.x), y: Math.floor(box.y), w: Math.ceil(box.r) - Math.floor(box.x), h: Math.ceil(box.b) - Math.floor(box.y) };
   }
 
+  // A crop is whole content units inside the content and at least 16 units
+  // on each side, so a handle can always be grabbed and the sheet never
+  // collapses round a sliver.
+  const CROP_MIN = 16;
+  function cropValid(crop, content = state.content) {
+    if (!crop || typeof crop !== 'object') return false;
+    const { x, y, width, height } = crop;
+    return [x, y, width, height].every(Number.isInteger) && x >= 0 && y >= 0 &&
+      width >= CROP_MIN && height >= CROP_MIN && x + width <= content.width && y + height <= content.height;
+  }
+
+  // The crop that applies: a valid crop of a loaded base drawing. A crop that
+  // does not fit the plan is kept in the project, so it is saved back as it
+  // was loaded, but nothing is cut by it and the editor says so.
+  function appliedCrop() {
+    const crop = state.underlay?.crop;
+    return (state.background || state.vector) && cropValid(crop) ? crop : null;
+  }
+
+  // The part of the base drawing the sheet shows, in content units: the
+  // crop, or the whole drawing.
+  function underlayRect() {
+    const crop = appliedCrop();
+    return crop ? { x: crop.x, y: crop.y, w: crop.width, h: crop.height } : { x: 0, y: 0, w: state.content.width, h: state.content.height };
+  }
+
   function drawingExtent() {
-    const W = state.content.width, H = state.content.height, e = plotExtent;
-    if (!e) return { x: 0, y: 0, w: W, h: H };
-    const x = Math.min(0, e.x), y = Math.min(0, e.y);
-    return { x, y, w: Math.max(W, e.x + e.w) - x, h: Math.max(H, e.y + e.h) - y };
+    const v = underlayRect(), e = plotExtent;
+    if (!e) return v;
+    const x = Math.min(v.x, e.x), y = Math.min(v.y, e.y);
+    return { x, y, w: Math.max(v.x + v.w, e.x + e.w) - x, h: Math.max(v.y + v.h, e.y + e.h) - y };
   }
 
   // The mount key's content and row heights, before anything is drawn, so
@@ -1657,7 +1690,7 @@
     return {
       paper, W, H, landscape: W > H, frame, block, panel: pick.panel, area: pick.area, side: pick.side, size,
       trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent,
-      drawing: { x: dx, y: dy, w: state.content.width * s, h: state.content.height * s }
+      drawing: (() => { const v = underlayRect(); return { x: dx + v.x * s, y: dy + v.y * s, w: v.w * s, h: v.h * s }; })()
     };
   }
 
@@ -3326,18 +3359,21 @@
     renderSheetFrame(layout);
     // Coverage and envelopes stop at the drawing's edge. A frustum is a claim
     // about the venue, and beyond the drawing there is no venue to claim it on;
-    // on the printed sheet it would also run across the furniture.
-    const clipRect = el('drawing-clip-rect');
-    clipRect.setAttribute('x', 0);
-    clipRect.setAttribute('y', 0);
-    clipRect.setAttribute('width', width);
-    clipRect.setAttribute('height', height);
-    for (const node of [layers.paperRect, layers.paperGrid]) {
-      node.setAttribute('x', 0);
-      node.setAttribute('y', 0);
-      node.setAttribute('width', width);
-      node.setAttribute('height', height);
-    }
+    // on the printed sheet it would also run across the furniture. With a crop
+    // the drawing's edge is the crop's: the supplier's frame and title block
+    // beyond it are not venue either. Positions, badges and dimensions are
+    // never cut, because a position that is drawn must never disappear.
+    const v = underlayRect();
+    const setRect = (node, r) => {
+      node.setAttribute('x', r.x);
+      node.setAttribute('y', r.y);
+      node.setAttribute('width', r.w);
+      node.setAttribute('height', r.h);
+    };
+    setRect(el('drawing-clip-rect'), v);
+    // The base drawing, its linework and the paper grid are cut at the crop.
+    setRect(el('underlay-clip-rect'), v);
+    for (const node of [layers.paperRect, layers.paperGrid]) setRect(node, v);
     layers.paperGrid.style.display = state.background || state.vector ? 'none' : '';
 
     const fine = state.pxPerMetre;
@@ -3397,7 +3433,20 @@
         'Check the extent against the source drawing; an inferred unit is not evidence.';
     }
 
+    updateCropReadout();
     updatePlotReadout();
+  }
+
+  // The crop of the base drawing, stated in its own units, or the reason a
+  // saved crop is not applied: a crop that silently did nothing would leave
+  // the operator trusting a sheet that still shows the supplier's frame.
+  function updateCropReadout() {
+    const loaded = Boolean(state.background || state.vector);
+    el('underlay-controls').hidden = !loaded;
+    const crop = state.underlay?.crop, node = el('readout-crop');
+    if (!loaded || !crop) node.textContent = '';
+    else if (!appliedCrop()) node.textContent = 'Saved crop lies outside the plan and is not applied.';
+    else node.textContent = `Crop x ${crop.x}, y ${crop.y} · ${crop.width} × ${crop.height} px`;
   }
 
   // The output panel states how the sheet prints and warns, in bold, about
@@ -3419,8 +3468,9 @@
         : `Does not fit ${plot.paper} at 1:${plot.ratio}; no A-format sheet holds it at this scale.`);
     }
     if (state.background && state.background.width > 0) {
-      // Effective resolution of the raster where it lands on the paper.
-      const ppi = state.background.width / (layout.drawing.w / 25.4);
+      // Effective resolution of the raster where it lands on the paper, over
+      // the part of it the sheet shows.
+      const ppi = state.background.width * (underlayRect().w / state.content.width) / (layout.drawing.w / 25.4);
       if (ppi < 300) warnings.push(`Base drawing prints at ${format(ppi, 0)} ppi at this scale; 300 ppi or a vector drawing is needed for a sharp print.`);
     }
     for (const { field, place } of sheetOverflow) {
@@ -4673,6 +4723,7 @@
       image.onload = () => {
         state.background = { href: reader.result, width: image.naturalWidth, height: image.naturalHeight };
         state.vector = null;
+        forgetCrop();
         state.content = { width: image.naturalWidth, height: image.naturalHeight };
         state.calibrated = false;
         state.plotRatio = null;
@@ -4688,9 +4739,19 @@
     reader.readAsDataURL(file);
   });
 
+  // A new base drawing is a different sheet of paper, so a crop measured on
+  // the old one means nothing on it; the reference text is the operator's
+  // and stays until they change it.
+  function forgetCrop() {
+    if (!state.underlay || !('crop' in state.underlay)) return;
+    delete state.underlay.crop;
+    if (!Object.keys(state.underlay).length) state.underlay = null;
+  }
+
   el('action-clear-plan').addEventListener('click', () => {
     state.background = null;
     state.vector = null;
+    state.underlay = null;
     state.content = { ...DEFAULT_CONTENT };
     state.pxPerMetre = 20;
     state.calibrated = false;
@@ -5075,6 +5136,7 @@
     const pxPerUnit = 4000 / (Math.max(extentX, extentY) + 2 * margin);
     state.background = null;
     state.vector = { units, layers: flat.layers, bounds, margin, pxPerUnit };
+    forgetCrop();
     state.content = {
       width: Math.round((extentX + 2 * margin) * pxPerUnit),
       height: Math.round((extentY + 2 * margin) * pxPerUnit)
@@ -5415,6 +5477,9 @@
       plotRatio: state.plotRatio,
       background: state.background,
       vector: state.vector,
+      // Omitted when absent, so a project saved before crops existed is
+      // written back byte for byte.
+      underlay: state.underlay || undefined,
       logo: state.logo,
       cameras: state.cameras,
       dimensions: state.dimensions,
@@ -5489,6 +5554,11 @@
     state.nextNumber = project.nextNumber || state.cameras.length + 1;
     state.selectedId = null;
     if ('logo' in project) state.logo = project.logo || null;
+    // The underlay belongs to the base drawing: a file without a drawing that
+    // is opened over one already loaded keeps the loaded drawing's crop. It
+    // is kept exactly as loaded, key order included, even when its crop does
+    // not fit the plan, so saving never rewrites it.
+    if (carriesPlan || 'underlay' in project) state.underlay = project.underlay && typeof project.underlay === 'object' ? project.underlay : null;
     if (project.sheet) {
       state.sheet = { paper: project.sheet.paper || 'A3', ratio: String(project.sheet.ratio || 'fit') };
       el('sheet-paper').value = state.sheet.paper;
