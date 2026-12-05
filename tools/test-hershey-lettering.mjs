@@ -69,8 +69,23 @@ assert.equal(letterGlyph('’'), letterGlyph("'"), 'curly apostrophe lettered st
 assert.equal(letterGlyph('ü'), HERSHEY_ROMANS.glyphs.u, 'u with diaeresis lettered as u');
 assert.equal(letterGlyph('å'), HERSHEY_ROMANS.glyphs['å'], 'composed a with ring kept');
 assert.deepEqual(plain(context.sheetMissing), [], 'nothing recorded for known characters');
-assert.equal(letterGlyph('ø'), HERSHEY_ROMANS.glyphs['?'], 'unknown character lettered as a question mark');
-assert.deepEqual(plain(context.sheetMissing), ['ø'], 'unknown character recorded');
+// Ø, ø, Æ, æ and ß do not decompose under NFD ('ø'.normalize('NFD') is
+// still ø), so they are composed glyphs, never a question mark and never
+// the base letter: Ø is the O crossed by one stroke, æ is a and e joined.
+for (const ch of ['Ø', 'ø', 'Æ', 'æ', 'ß']) {
+  assert.equal(ch.normalize('NFD'), ch, ch + ' has no decomposition');
+  assert.notEqual(letterGlyph(ch), HERSHEY_ROMANS.glyphs['?'], ch + ' is not a question mark');
+}
+assert.deepEqual(plain(letterGlyph('Ø').strokes), [...plain(font.glyphs.O.strokes), [[3, 1], [19, -22]]], 'Ø is O with a slash');
+assert.deepEqual(plain(letterGlyph('ø').strokes), [...plain(font.glyphs.o.strokes), [[2, 1], [17, -15]]], 'ø is o with a slash');
+assert.equal(letterGlyph('Ø').advance, font.glyphs.O.advance, 'Ø keeps the O advance');
+assert.equal(letterGlyph('æ').advance, 30, 'æ is a and e joined, e moved 12 units');
+assert.ok(letterGlyph('Æ').advance > font.glyphs.E.advance, 'Æ wider than E');
+assert.equal(letterGlyph('ß').strokes.length, 2, 'sharp s in two strokes');
+near(measureText('BLÅ KRØLLE Æ', 3.5), measureText('BLÅ ', 3.5) + measureText('KRØLLE Æ', 3.5), 'composed letters measured by their advances');
+assert.deepEqual(plain(context.sheetMissing), [], 'composed letters not recorded as missing');
+assert.equal(letterGlyph('Ω'), HERSHEY_ROMANS.glyphs['?'], 'unknown character lettered as a question mark');
+assert.deepEqual(plain(context.sheetMissing), ['Ω'], 'unknown character recorded');
 // Paths: one subpath per stroke, on the baseline, deterministic.
 const d = letteringPath('L', 10, 20, 2.1);
 assert.equal(d, 'M10.4 17.9 L10.4 20 M10.4 20 L11.6 20', 'L drawn stroke by stroke at 0.1 mm per unit');

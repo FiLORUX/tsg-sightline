@@ -3110,6 +3110,31 @@
     '\u2026': { advance: 20, strokes: [-1, 5, 11].map((dx) => HERSHEY_DOT.map(([x, y]) => [x + dx, y])) },
     '0': { advance: 20, strokes: HERSHEY_ROMANS.glyphs['0'].strokes.map((s) => s.map(([x, y]) => [10 + (x - 10) * 0.8, y])) }
   });
+  // Letters of the Nordic and German alphabets that Unicode does not
+  // decompose into a base letter and an accent, so neither the Hershey set
+  // nor the accent fallback below can letter them: each is composed from
+  // Hershey strokes in the same units, deterministically. The slashed O and
+  // o are the Hershey O and o crossed by one stroke from below the baseline
+  // on the left to above the letter on the right. The ligatures AE and ae
+  // join the two Hershey letters: the A's left leg and crossbar meet the E
+  // at its stem, and the a's stem is the start of the e's bar, with e moved
+  // 12 units right. The sharp s is one stem rising into two bowls, the
+  // upper one closing at the waist. Lettering them as O, ae or ss would
+  // silently change an operator's title, and a question mark would misstate
+  // it, so they are drawn as the letters they are.
+  const HERSHEY_COMPOSED = (() => {
+    const g = HERSHEY_ROMANS.glyphs, shift = (strokes, dx) => strokes.map((s) => s.map(([x, y]) => [x + dx, y]));
+    return Object.freeze({
+      '\u00d8': { advance: g.O.advance, strokes: [...g.O.strokes, [[3, 1], [19, -22]]] },
+      '\u00f8': { advance: g.o.advance, strokes: [...g.o.strokes, [[2, 1], [17, -15]]] },
+      '\u00c6': { advance: 26, strokes: [[[1, 0], [10, -21]], [[4, -7], [10, -7]], [[10, -21], [10, 0]],
+        [[10, -21], [23, -21]], [[10, -11], [18, -11]], [[10, 0], [23, 0]]] },
+      '\u00e6': { advance: g.e.advance + 12, strokes: [...g.a.strokes, ...shift(g.e.strokes, 12)] },
+      '\u00df': { advance: 19, strokes: [
+        [[4, 0], [4, -15], [5, -19], [7, -21], [10, -21], [12, -20], [13, -18], [13, -16], [12, -14], [10, -13], [8, -13]],
+        [[10, -13], [13, -12], [15, -10], [16, -7], [16, -5], [15, -2], [13, -1], [11, 0], [9, 0]]] }
+    });
+  })();
   // Typographic forms an operator may paste, lettered with the plain mark
   // a drawing uses.
   const LETTER_ALIASES = Object.freeze({
@@ -3118,14 +3143,15 @@
   });
 
   // The glyph a character is lettered with: a corrected glyph, the Hershey
-  // glyph, the plain form of a typographic mark, the letter without its
-  // accent (ü as u) or, for anything else, a question mark, which the
-  // output panel then names, because a character dropped without a word
-  // would misstate the sheet.
+  // glyph, a composed letter, the plain form of a typographic mark, the
+  // letter without its accent (ü as u) or, for anything else, a question
+  // mark, which the output panel then names, because a character dropped
+  // without a word would misstate the sheet.
   function letterGlyph(ch) {
     const plain = LETTER_ALIASES[ch] ?? ch;
     if (Object.hasOwn(HERSHEY_FIXES, plain)) return HERSHEY_FIXES[plain];
     if (Object.hasOwn(HERSHEY_ROMANS.glyphs, plain)) return HERSHEY_ROMANS.glyphs[plain];
+    if (Object.hasOwn(HERSHEY_COMPOSED, plain)) return HERSHEY_COMPOSED[plain];
     const bare = plain.normalize('NFD').replace(/\p{M}+/gu, '');
     if (bare.length === 1 && Object.hasOwn(HERSHEY_ROMANS.glyphs, bare)) return HERSHEY_ROMANS.glyphs[bare];
     if (!sheetMissing.includes(ch)) sheetMissing.push(ch);
