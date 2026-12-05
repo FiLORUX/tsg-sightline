@@ -6306,7 +6306,10 @@
     return {cameras:state.cameras,dimensions:state.dimensions,nextNumber:state.nextNumber,sheet:{...state.sheet}};
   }
   function editSignature(){return JSON.stringify(editablePlot())}
-  function frameSignature(){return [state.content.width,state.content.height,state.pxPerMetre,el('meta-production').value,el('meta-venue').value,el('meta-revision').value,state.calibrated,JSON.stringify(state.scaleEvidence)].join('\u001f')}
+  // The crop, the base drawing reference, the client and the sheet notes are
+  // part of the drawing's frame: a live save does not carry them, so a local
+  // change to any of them is a local source change, never a silent loss.
+  function frameSignature(){return [state.content.width,state.content.height,state.pxPerMetre,el('meta-production').value,el('meta-venue').value,el('meta-revision').value,state.calibrated,JSON.stringify(state.scaleEvidence),JSON.stringify(state.underlay),el('meta-client').value,el('meta-notes').value].join('\u001f')}
   function isDirty(l){return !!l.baseline&&(editSignature()!==l.baseline||frameSignature()!==l.frame||state.background!==l.background||state.vector!==l.vector||state.logo!==l.logo)}
   function canSave(l){return frameSignature()===l.frame&&state.background===l.background&&state.vector===l.vector&&state.logo===l.logo}
   let liveStatusFrame=0;
