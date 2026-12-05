@@ -14,7 +14,7 @@ async function getSigningKey(issuer,kid,fetcher,clock){
   const now=clock(),entry=issuers.get(issuer);
   if(entry&&entry.expires>now&&entry.keys.has(kid))return entry.keys.get(kid);
   if(entry&&entry.expires>now&&now-entry.checked<10000)return null;
-  const res=await fetcher(issuer+'/cdn-cgi/access/certs',{redirect:'error',headers:{Accept:'application/json'}});
+  const res=await fetcher(issuer+'/cdn-cgi/access/certs',{redirect:'manual',headers:{Accept:'application/json'}});
   if(!res.ok)return null;
   const jwks=await res.json();if(!Array.isArray(jwks.keys)||jwks.keys.length>32)return null;
   const keys=new Map();

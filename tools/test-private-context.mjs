@@ -3,7 +3,10 @@ import { accessIdentity, privateContext } from '../worker/private-context.mjs';
 const issuer='https://test-team.cloudflareaccess.com',aud='synthetic-access-app',email='engineer@example.invalid',now=1700000000000;
 const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
 const jwk=await crypto.subtle.exportKey('jwk',keys.publicKey);jwk.kid='test-key';jwk.alg='RS256';
-const fetcher=async url=>{assert.equal(url,issuer+'/cdn-cgi/access/certs');return Response.json({keys:[jwk]})};
+// The Workers runtime rejects redirect:'error' without the fetch_redirect_error
+// compatibility flag, so a certificate fetch using it throws in production while
+// Node accepts it; pin the mode to one the deployed runtime supports.
+const fetcher=async(url,init={})=>{assert.equal(url,issuer+'/cdn-cgi/access/certs');assert.ok(['follow','manual'].includes(init.redirect),'certs fetch must use a redirect mode the Workers runtime accepts');return Response.json({keys:[jwk]})};
 const b64=x=>Buffer.from(x).toString('base64url');
 async function jwt(claims={},header={}){
  const data=b64(JSON.stringify({alg:'RS256',kid:'test-key',...header}))+'.'+b64(JSON.stringify({iss:issuer,aud:[aud],exp:now/1000+300,email,...claims}));
