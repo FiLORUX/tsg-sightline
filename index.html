@@ -3112,12 +3112,26 @@
       x: point.x,
       y: point.y
     };
+    // A telescopic crane is planned at full extension unless the operator pulls
+    // it in. Copying the previous crane's working extension would place a new
+    // arm fully retracted, with its head on top of its own base, which reads
+    // as a mistake on the drawing. Saved positions are never touched here.
+    if (isTelescopic(camera)) Object.assign(camera, fullExtension(camera));
     el('next-rf').checked = false;
     state.nextNumber += 1;
     state.cameras.push(camera);
     state.selectedId = camera.id;
     render();
     return camera;
+  }
+
+  // The change that sets a telescopic arm to its longest configured extension,
+  // in whichever form the position stores its boom: the legacy horizontal reach,
+  // or the installed pivot-to-head length when spatial geometry is entered.
+  function fullExtension(camera) {
+    const p = Grip.profile(camera);
+    if (p.boomMode === 'spatial') return Number.isFinite(p.boomMax) ? { grip: { ...p, boomLength: p.boomMax } } : {};
+    return { reach: Number(camera.reachMax) || camera.reach };
   }
 
   function updateSelected(changes) {
@@ -3729,12 +3743,15 @@
     const template = defaultsFor(e.target.value);
     const camera = selected();
     const arm=e.target.value==='jib' ? template : camera;
+    // A position converted to a telescopic crane starts at full extension, the
+    // same standard a newly placed crane gets.
+    const reachMax = arm.reachMax || template.reachMax;
     updateSelected({
       mount: e.target.value,
       grip:Grip.placementGrip(e.target.value),
       reachMin: arm.reachMin || template.reachMin,
-      reachMax: arm.reachMax || template.reachMax,
-      reach: arm.reach || template.reach,
+      reachMax,
+      reach: e.target.value === 'crane' ? reachMax : (arm.reach || template.reach),
       baseSize: arm.baseSize || template.baseSize,
       tail: arm.tail || template.tail,
       swing: arm.swing || template.swing,
