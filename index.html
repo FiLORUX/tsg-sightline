@@ -1512,7 +1512,11 @@
     advance: 0.6
   };
   // The furniture panel: scale bar, mount key in two columns, two notes.
-  const PANEL = { w: 180, scale: 12, row: 6, notes: 8, gap: 4 };
+  // Key rows and the notes row are 9 mm, the title block's row pitch, so
+  // beside the block every ruled line of the key lies on the block's grid
+  // and the notes share its bottom row. A row that must wrap its camera
+  // numbers grows in steps of half a row (lines 4 mm apart).
+  const PANEL = { w: 180, scale: 12, row: 9, step: 4.5, line: 4, notes: 9, gap: 5 };
 
   // The plan's own extent beyond the drawing (badges, symbols, dimensions),
   // in drawing units, measured after each render so the fit can include it.
@@ -1544,11 +1548,44 @@
     return { x, y, w: Math.max(W, e.x + e.w) - x, h: Math.max(H, e.y + e.h) - y };
   }
 
+  // The mount key's content and row heights, before anything is drawn, so
+  // the sheet can reserve its height. Each mount has its label and the list
+  // of its camera numbers. They share a line where both fit at 2.5 mm;
+  // otherwise the label keeps the first line and the numbers wrap onto as
+  // many lines below it as they need. Camera numbers are never cut short: a
+  // key that drops a number misstates the plan.
+  function keyLayout() {
+    const used = MOUNTS.filter((mount) => state.cameras.some((camera) => camera.mount === mount.id));
+    const half = PANEL.w / 2, room = half - 7 - 1.5;
+    const entries = used.map((mount) => {
+      const members = state.cameras.filter((camera) => camera.mount === mount.id);
+      const names = new Set(members.map((camera) => cameraMountLabel(camera)));
+      const label = names.size === 1 ? cameraMountLabel(members[0]) : mount.familyLabel || mount.name;
+      const numbers = [...new Set(members.map((c) => String(c.number)))];
+      const joined = numbers.join(', ');
+      if (measureText(label, 600, 2.5) + 2 + measureText(joined, 500, 2.5) <= room) {
+        return { mount, members, label, lines: [joined], shared: true, h: PANEL.row };
+      }
+      const lines = [];
+      for (const number of numbers) {
+        const last = lines.length - 1, next = last >= 0 ? lines[last] + ', ' + number : number;
+        if (last >= 0 && measureText(next + ',', 500, 2.5) <= room) lines[last] = next;
+        else { if (last >= 0) lines[last] += ','; lines.push(number); }
+      }
+      const ink = 2.5 + PANEL.line * lines.length;
+      return { mount, members, label, lines, shared: false, h: Math.max(PANEL.row, Math.ceil((ink + 2.5) / PANEL.step - 1e-9) * PANEL.step) };
+    });
+    const rows = Math.ceil(entries.length / 2);
+    // Down the first column, then the second, the way a list is read; a row
+    // is as tall as the taller of its two entries.
+    const heights = Array.from({ length: rows }, (_, r) => Math.max(entries[r].h, entries[r + rows]?.h || 0));
+    return { entries, rows, heights, h: heights.reduce((a, b) => a + b, 0) };
+  }
+
   function panelSize(trusted) {
-    const used = MOUNTS.filter((mount) => state.cameras.some((camera) => camera.mount === mount.id)).length;
-    const rows = Math.ceil(used / 2);
-    const scale = trusted ? PANEL.scale : 0, key = rows * PANEL.row;
-    return { w: PANEL.w, h: (scale ? scale + PANEL.gap : 0) + (key ? key + PANEL.gap : 0) + PANEL.notes, scale, key, rows };
+    const key = keyLayout();
+    const scale = trusted ? PANEL.scale : 0;
+    return { w: PANEL.w, h: (scale ? scale + PANEL.gap : 0) + key.h + PANEL.notes, scale, key: key.h, rows: key.rows, layout: key };
   }
 
   // A saved ratio outside the ISO 5455 list (1:25 or 1:250 from earlier
@@ -1579,10 +1616,12 @@
     }
     // (b) A band along the foot: the panel beside the title block where the
     // sheet is wide enough, stacked on it otherwise (A4), and the drawing
-    // takes the full width of the frame above the band.
+    // takes the full width of the frame above the band. Beside the block
+    // the panel stands on the frame like the block, so its notes row is the
+    // block's bottom row and its key rows continue the block's 9 mm grid.
     const beside = block.x - SHEET.gap - size.w >= inner.x;
     const band = beside
-      ? { x: block.x - SHEET.gap - size.w, y: bottom - 2 - size.h, w: size.w, h: size.h }
+      ? { x: block.x - SHEET.gap - size.w, y: bottom - size.h, w: size.w, h: size.h }
       : { x: block.x, y: block.y - SHEET.gap - size.h, w: size.w, h: size.h };
     const top = Math.min(block.y, band.y) - SHEET.gap;
     arrangements.push({ side: 'band', panel: band,
@@ -2966,9 +3005,9 @@
     return cap;
   }
 
-  function textWidth(node) {
-    const text = node.textContent, size = Number(node.getAttribute('font-size'));
-    const weight = node.getAttribute('font-weight') || 500, context = measureContext();
+  // Advance width of text set at a font size, in the same units.
+  function advanceWidth(text, weight, size) {
+    const context = measureContext();
     if (!context) return text.length * SHEET.advance * size;
     const key = weight + '|' + text;
     let width = sheetMetrics.widths.get(key);
@@ -2980,11 +3019,20 @@
     return width * size;
   }
 
+  // Width in millimetres of text at an ISO 3098 lettering height.
+  function measureText(text, weight, height) {
+    return advanceWidth(text, weight, height / sheetCap());
+  }
+
+  function textWidth(node) {
+    return advanceWidth(node.textContent, node.getAttribute('font-weight') || 500, Number(node.getAttribute('font-size')));
+  }
+
   // Lettering at an ISO 3098 height. Given a width, the text steps down the
   // nominal heights until it fits, never below `min`. Text that still does not
   // fit is cut with an ellipsis and its field is named in the output panel,
   // because type running over a ruled line is worse than type cut short.
-  function sheetText(parent, text, x, y, height, { anchor = 'start', weight = 500, width = Infinity, min = 1.8, field = null } = {}) {
+  function sheetText(parent, text, x, y, height, { anchor = 'start', weight = 500, width = Infinity, min = 1.8, field = null, place = 'block' } = {}) {
     const node = parent.appendChild(create('text', {
       x, y, fill: SHEET_INK, 'font-family': SHEET_FONT, 'font-weight': weight, 'text-anchor': anchor
     }));
@@ -2999,7 +3047,7 @@
       cut = cut.slice(0, -1);
       node.textContent = cut.trimEnd() + '…';
     }
-    if (field && !sheetOverflow.includes(field)) sheetOverflow.push(field);
+    if (field && !sheetOverflow.some((o) => o.field === field)) sheetOverflow.push({ field, place });
     return node;
   }
 
@@ -3218,34 +3266,43 @@
   }
 
   // The panel beside or above the title block: the scale bar (drawn by
-  // renderScaleBar), the mount key in two columns, and the two notes.
+  // renderScaleBar), the mount key in two columns, and the two notes in a
+  // 9 mm row at the foot. Text keeps the block's 1.2 mm inset from a rule.
   function renderPanel(g, layout) {
-    const p = layout.panel, size = layout.size;
+    const p = layout.panel, size = layout.size, plan = size.layout;
     let y = p.y + (size.scale ? size.scale + PANEL.gap : 0);
-    const used = MOUNTS.filter((mount) => state.cameras.some((camera) => camera.mount === mount.id));
-    if (used.length) {
+    if (plan.entries.length) {
       const key = g.appendChild(create('g', { 'data-sheet': 'key' }));
-      const half = p.w / 2, rows = size.rows, ink = { line: SHEET_INK, solid: SHEET_INK, tint: SHEET_INK };
+      const half = p.w / 2, ink = { line: SHEET_INK, solid: SHEET_INK, tint: SHEET_INK };
+      const tops = plan.heights.map((_, r) => y + plan.heights.slice(0, r).reduce((a, b) => a + b, 0));
       key.appendChild(create('rect', { x: p.x, y, width: p.w, height: size.key, fill: '#ffffff', stroke: 'none' }));
-      for (let r = 1; r < rows; r += 1) sheetLine(key, p.x, y + r * PANEL.row, p.x + p.w, y + r * PANEL.row, SHEET.fine);
+      for (let r = 1; r < plan.rows; r += 1) sheetLine(key, p.x, tops[r], p.x + p.w, tops[r], SHEET.fine);
       sheetLine(key, p.x + half, y, p.x + half, y + size.key, SHEET.fine);
       sheetRect(key, { x: p.x, y, w: p.w, h: size.key }, SHEET.thin);
-      used.forEach((mount, i) => {
-        // Down the first column, then the second, the way a list is read.
-        const x = p.x + Math.floor(i / rows) * half, top = y + (i % rows) * PANEL.row;
-        const members = state.cameras.filter((camera) => camera.mount === mount.id);
-        key.appendChild(schematicGlyph(members[0], ink, x + 3.5, top + 3, 4.8));
-        const numbers = sheetText(key, [...new Set(members.map((c) => String(c.number)))].join(', '),
-          x + half - 1.5, top + 4.25, 2.5, { anchor: 'end', width: 34, field: 'Mount key' });
-        const names = new Set(members.map((camera) => cameraMountLabel(camera)));
-        sheetText(key, names.size === 1 ? cameraMountLabel(members[0]) : mount.familyLabel || mount.name,
-          x + 7, top + 4.25, 2.5, { weight: 600, width: half - 7 - 1.5 - textWidth(numbers) - 2, field: 'Mount key' });
+      plan.entries.forEach((entry, i) => {
+        const row = i % plan.rows, x = p.x + Math.floor(i / plan.rows) * half;
+        const top = tops[row], h = plan.heights[row], right = x + half - 1.5;
+        key.appendChild(schematicGlyph(entry.members[0], ink, x + 3.5, top + h / 2, 4.8));
+        // The entry's lines are centred in the row as a block of 2.5 mm
+        // capitals 4 mm apart.
+        const count = entry.shared ? 1 : 1 + entry.lines.length;
+        const first = top + (h - (2.5 + PANEL.line * (count - 1))) / 2 + 2.5;
+        if (entry.shared) {
+          const numbers = sheetText(key, entry.lines[0], right, first, 2.5, { anchor: 'end' });
+          sheetText(key, entry.label, x + 7, first, 2.5,
+            { weight: 600, width: right - textWidth(numbers) - 2 - (x + 7), field: 'Mount key', place: 'panel' });
+        } else {
+          sheetText(key, entry.label, x + 7, first, 2.5, { weight: 600, width: right - (x + 7), field: 'Mount key', place: 'panel' });
+          entry.lines.forEach((line, n) => sheetText(key, line, right, first + PANEL.line * (n + 1), 2.5, { anchor: 'end' }));
+        }
       });
-      y += size.key + PANEL.gap;
+      y += size.key;
     }
+    // Baselines at 3.5 and 7.3 mm, the second on the line of the title
+    // block's bottom row of values.
     const notes = g.appendChild(create('g', { 'data-sheet': 'notes' }));
-    sheetText(notes, 'CAMERA PLACEMENT AND POSE REQUIRE REVIEW', p.x, y + 2.75, 2.5, { weight: 600, width: p.w, field: 'Notes' });
-    sheetText(notes, 'GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL', p.x, y + 7.25, 2.5, { width: p.w, field: 'Notes' });
+    sheetText(notes, 'CAMERA PLACEMENT AND POSE REQUIRE REVIEW', p.x + 1.2, y + 3.5, 2.5, { weight: 600, width: p.w - 2.4, field: 'Notes', place: 'panel' });
+    sheetText(notes, 'GLYPHS SCHEMATIC · FOOTPRINTS NOMINAL', p.x + 1.2, y + 7.3, 2.5, { width: p.w - 2.4, field: 'Notes', place: 'panel' });
   }
 
   /* Chrome --------------------------------------------------------------- */
@@ -3360,7 +3417,9 @@
       const ppi = state.background.width / (layout.drawing.w / 25.4);
       if (ppi < 300) warnings.push(`Base drawing prints at ${format(ppi, 0)} ppi at this scale; 300 ppi or a vector drawing is needed for a sharp print.`);
     }
-    for (const field of sheetOverflow) warnings.push(`${field} does not fit its title block field at 1.8 mm lettering and is cut short on the sheet.`);
+    for (const { field, place } of sheetOverflow) {
+      warnings.push(`${field} does not fit ${place === 'panel' ? 'the sheet panel' : 'its title block field'} at 1.8 mm lettering and is cut short on the sheet.`);
+    }
     for (const text of warnings) {
       node.appendChild(document.createElement('br'));
       const strong = document.createElement('strong');

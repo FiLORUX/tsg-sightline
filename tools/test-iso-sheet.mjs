@@ -178,6 +178,13 @@ try {
       assert.ok(!intersects(s[part], s.drawing), paper + ' ' + part + ' clear of the drawing');
     }
     for (const part of ['scale', 'key', 'notes']) assert.ok(!intersects(s[part], s.block), paper + ' ' + part + ' clear of the title block');
+    // Beside the block, the key's rules continue the block's 9 mm row grid
+    // and the notes stand in the block's bottom row.
+    if (s.arrangement === 'band' && paper !== 'A4') {
+      near(s.key.y + s.key.h, s.block.y + 36, 1e-3, paper + ' key ends on the block\'s last row line');
+      near((s.block.y - s.key.y) % 9, 0, 1e-3, paper + ' key starts on the block\'s row grid');
+      assert.ok(s.notes.y >= s.block.y + 36 && s.notes.y + s.notes.h <= s.block.y + 45 + 1e-3, paper + ' notes in the block\'s bottom row');
+    }
     // Lettering keeps at least 0.3 mm of white from every ruled line and from
     // the block's outline, and a value stands at least 1.5 mm under its caption.
     const pad = (r, d) => ({ x: r.x - d, y: r.y - d, w: r.w + 2 * d, h: r.h + 2 * d });
@@ -237,6 +244,18 @@ try {
   assert.equal(boxes.length, 1, 'one page');
   near(boxes[0][0], 841 / 25.4 * 72, 0.5, 'PDF page width A1'); near(boxes[0][1], 594 / 25.4 * 72, 0.5, 'PDF page height A1');
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+
+  // Many cameras on one mount: the key wraps the numbers onto further lines
+  // of its row and never cuts one short.
+  const crowd = Array.from({ length: 40 }, (_, i) => cam('m' + i, String(i + 1), 'tripodHeavy', 300 + (i % 10) * 180, 300 + Math.floor(i / 10) * 250, 90));
+  await load(page, project({ background, cameras: [...crowd, ...cameras.slice(1).map((c, i) => ({ ...c, number: String(41 + i) }))] }));
+  const keyText = await page.locator('#layer-titleblock [data-sheet="key"]').evaluate((n) => [...n.querySelectorAll('text')].map((t) => t.textContent));
+  const listed = keyText.join(' ').split(/[^0-9]+/).filter(Boolean).map(Number).sort((a, b) => a - b);
+  assert.deepEqual(listed, Array.from({ length: 44 }, (_, i) => i + 1), 'every camera number in the key');
+  assert.ok(!keyText.some((t) => t.includes('…')), 'no key entry cut short');
+  s = await sheet(page);
+  near((s.block.y + 36 - s.key.y) % 4.5, 0, 1e-3, 'wrapped key rows grow in half rows');
+  assert.ok(!intersects(s.key, s.drawing) && inside(s.key, s.frame), 'a tall key stays clear of the drawing');
 
   // A client logo takes the legal owner field; the Thåst Works logo moves to
   // the responsible department row above it.
