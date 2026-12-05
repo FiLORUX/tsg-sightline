@@ -4930,13 +4930,23 @@
     }
   }
 
+  // The crop is part of the drawing, so a read-only viewer never enters
+  // crop mode. The camera selection is dropped on entry: the plan's own keys
+  // act on the selected position, and Backspace while cropping must never
+  // delete a camera nobody can see is selected.
   function startCropMode() {
-    if (!(state.background || state.vector) || cropEdit) return;
+    if (!(state.background || state.vector) || cropEdit || isPublicViewer()) return;
     setMode('select');
+    state.selectedId = null;
+    if (state.background) loadBackgroundSource();
     const crop = appliedCrop();
     cropEdit = { rect: crop ? { x: crop.x, y: crop.y, width: crop.width, height: crop.height } : { x: 0, y: 0, width: state.content.width, height: state.content.height }, gesture: null };
     el('action-crop-plan').textContent = 'Finish crop';
     el('action-crop-plan').setAttribute('aria-pressed', 'true');
+    // The button's tooltip describes starting a crop; while cropping, the
+    // hint says what the button does now.
+    el('action-crop-plan').dataset.title = el('action-crop-plan').title;
+    el('action-crop-plan').removeAttribute('title');
     render();
     showHint(CROP_HINT);
   }
@@ -4946,19 +4956,27 @@
     cropEdit = null;
     el('action-crop-plan').textContent = 'Crop plan';
     el('action-crop-plan').setAttribute('aria-pressed', 'false');
+    if (el('action-crop-plan').dataset.title) {
+      el('action-crop-plan').title = el('action-crop-plan').dataset.title;
+      delete el('action-crop-plan').dataset.title;
+    }
     renderCropOverlay();
     if (el('hint').textContent === CROP_HINT) hideHint();
   }
 
   // Applies the edited crop through the ordinary change path, so it is
   // autosaved and marks a shared project as changed. An unchanged crop is
-  // left exactly as it was loaded.
+  // left exactly as it was loaded, and finishing without a crop on a
+  // rectangle still covering the whole drawing writes nothing: the sheet
+  // would not change, so neither may the file.
   function finishCropMode() {
     if (!cropEdit) return;
     const r = cropEdit.rect, old = state.underlay?.crop;
     endCropMode();
+    if (isPublicViewer()) { render(); return; }
     const same = old && old.x === r.x && old.y === r.y && old.width === r.width && old.height === r.height;
-    if (!same) {
+    const whole = !old && r.x === 0 && r.y === 0 && r.width === state.content.width && r.height === state.content.height;
+    if (!same && !whole) {
       const crop = { x: r.x, y: r.y, width: r.width, height: r.height };
       if (state.underlay) state.underlay.crop = crop;
       else state.underlay = { crop };
@@ -5042,23 +5060,31 @@
   // handle one unit (ten with Shift), Enter finishes and Esc cancels. They
   // are taken before the plan's own keys, which would otherwise step the
   // camera selection or nudge a position.
+  //
+  // Keys meant for an open dialog, a form field or a focused button other
+  // than a handle stay theirs, so Esc closes a dialog and Enter presses the
+  // button; Tab cycles only once a handle has the focus. The plan's keys
+  // that act on a position (Delete, Backspace and the selection steps) are
+  // swallowed while cropping, and a read-only viewer has no crop keys.
+  const CROP_SWALLOWED = new Set(['Delete', 'Backspace', '[', ']']);
   window.addEventListener('keydown', (event) => {
-    if (!cropEdit || event.target.matches?.('input, select, textarea')) return;
+    if (!cropEdit || event.target.matches?.('input, select, textarea') || event.target.closest?.('dialog') || document.querySelector('dialog[open]')) return;
+    if (isPublicViewer()) { cancelCropMode(); return; }
     const handles = [...el('layer-crop').querySelectorAll('[data-crop-handle]')];
     const focused = handles.indexOf(document.activeElement);
+    const onOtherControl = focused === -1 && event.target.matches?.('button, a[href], [tabindex]') && event.target !== document.body;
     const step = event.shiftKey ? 10 : 1;
     const arrows = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
-    if (event.key === 'Enter') finishCropMode();
+    if (event.key === 'Enter' && !onOtherControl) finishCropMode();
     else if (event.key === 'Escape') cancelCropMode();
-    else if (event.key === 'Tab') {
-      const next = focused === -1 ? (event.shiftKey ? handles.length - 1 : 0) : (focused + (event.shiftKey ? -1 : 1) + handles.length) % handles.length;
-      handles[next]?.focus();
+    else if (event.key === 'Tab' && focused !== -1) {
+      handles[(focused + (event.shiftKey ? -1 : 1) + handles.length) % handles.length].focus();
     } else if (event.key in arrows) {
       if (focused !== -1) {
         const [dx, dy] = arrows[event.key];
         setCropRect(moveCropEdges(cropEdges(cropEdit.rect), CROP_HANDLES[focused].edges, dx, dy));
       }
-    } else return;
+    } else if (!CROP_SWALLOWED.has(event.key)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
@@ -6501,6 +6527,8 @@
       else if(node.dataset.viewerLock==='1'){delete node.dataset.viewerLock;node.disabled=false}
     }
     if(locked&&state.mode!=='select')setMode('select');
+    // A page that becomes read-only leaves crop mode without writing it.
+    if(locked&&cropEdit){endCropMode();updatePaper()}
   }
   function forkLocal(){
     if(!state.live)return;
