@@ -2410,6 +2410,13 @@
     clear(layers.badges);
     const A=annotation(),size=42*A,font=18*A,hh=29*A,cams=state.cameras;
     const occupied=cams.map(c=>({x:c.x-size*.55,y:c.y-size*.55,w:size*1.1,h:size*1.1}));
+    // An arm is drawn at its true length, so a label is kept off the boom from
+    // the counterweight to the furthest head position, not only off the badge.
+    for(const c of cams){
+      if(!isArm(c))continue;const b=Grip.boom(c);if(!b.valid)continue;
+      const from=-(b.explicit?b.tail:(c.tail||c.baseSize*1.4))*state.pxPerMetre,to=Math.max(b.reach,b.max)*state.pxPerMetre,step=size*.4;
+      for(let d=from;d<=to+1e-6;d+=step){const p=pointOnCircle(c.x,c.y,d,c.heading);occupied.push({x:p.x-size*.2,y:p.y-size*.2,w:size*.4,h:size*.4})}
+    }
     const used=MOUNTS.filter(m=>cams.some(c=>c.mount===m.id)).length,titleHeight=(146+used*34)*A;
     occupied.push({x:state.content.width-514*A,y:state.content.height-titleHeight-24*A,w:514*A,h:titleHeight+24*A});
     const collides=(a,b)=>a.x<b.x+b.w+4*A&&a.x+a.w+4*A>b.x&&a.y<b.y+b.h+4*A&&a.y+a.h+4*A>b.y;
