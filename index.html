@@ -5159,6 +5159,26 @@
     clone.setAttribute('viewBox', `0 0 ${layout.W} ${layout.H}`);
     clone.removeAttribute('style');
     clone.querySelector('#viewport').setAttribute('transform', `matrix(${layout.s} 0 0 ${layout.s} ${layout.dx} ${layout.dy})`);
+    // A fixed scale the paper cannot hold: the plan is cut at the free area
+    // of the frame, the way a CAD viewport cuts the model, rather than run
+    // under the title block, across the frame and off the paper. The output
+    // panel and the print hint say it does not fit; the sheet stays a clean
+    // sheet at the stated scale. The editor shows the whole plan, so every
+    // position can still be reached and edited.
+    if (!layout.fits) {
+      const k = 1 / layout.s, a = layout.area;
+      const clip = create('clipPath', { id: 'sheet-area-clip' });
+      clip.appendChild(create('rect', { x: (a.x - layout.dx) * k, y: (a.y - layout.dy) * k, width: a.w * k, height: a.h * k }));
+      clone.querySelector('defs').appendChild(clip);
+      const plan = create('g', { 'clip-path': 'url(#sheet-area-clip)', 'data-sheet': 'area-clip' });
+      const viewport = clone.querySelector('#viewport');
+      viewport.insertBefore(plan, clone.querySelector('#layer-scalebar'));
+      for (const id of ['paper-rect', 'paper-grid', 'layer-background', 'layer-vector', 'layer-cones', 'layer-envelopes',
+        'layer-symbols', 'layer-badges', 'layer-dimensions']) {
+        const node = viewport.querySelector(`#${id}`);
+        if (node) plan.appendChild(node);
+      }
+    }
     const omitted = ['layer-handles', 'layer-calibration'];
     if (!Spatial.trusted(state.scaleEvidence, state.pxPerMetre)) omitted.push('layer-dimensions', 'layer-scalebar');
     for (const id of omitted) {

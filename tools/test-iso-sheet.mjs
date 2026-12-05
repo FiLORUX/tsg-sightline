@@ -226,8 +226,22 @@ try {
   await page.locator('#sheet-paper').selectOption('A3');
   await page.locator('#sheet-ratio').selectOption('200');
   assert.match(await readout(page), /Does not fit A3 at 1:200; smallest sheet that fits: A1\./);
+  // Its output cuts the plan at the frame's free area, clear of the title
+  // block and the panel, instead of running under them and off the paper.
+  const over = await download(page, 'action-export-svg');
+  const [, sv, , , , dx, dy] = over.match(/id="viewport"[^>]*transform="matrix\(([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+)\)"/).map(Number);
+  const clipRect = over.match(/<clipPath id="sheet-area-clip"><rect x="([-\d.e]+)" y="([-\d.e]+)" width="([-\d.e]+)" height="([-\d.e]+)"/).slice(1).map(Number);
+  const cut = { x: clipRect[0] * sv + dx, y: clipRect[1] * sv + dy, w: clipRect[2] * sv, h: clipRect[3] * sv };
+  s = await sheet(page);
+  assert.ok(inside(cut, s.frame) && !intersects(cut, s.block) && !intersects(cut, s.key) && !intersects(cut, s.scale), 'plan cut inside the frame, clear of the furniture');
+  const clipped = await page.evaluate((text) => {
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+    return [...doc.querySelectorAll('[data-sheet="area-clip"] > *')].map((n) => n.id);
+  }, over);
+  for (const id of ['paper-rect', 'layer-background', 'layer-cones', 'layer-symbols', 'layer-badges']) assert.ok(clipped.includes(id), id + ' cut at the free area');
   await page.locator('#sheet-ratio').selectOption('fit');
   assert.equal((await sheet(page)).ratio, '500', 'A3 fit prints at 1:500');
+  assert.doesNotMatch(await download(page, 'action-export-svg'), /sheet-area-clip/, 'a sheet that fits is not cut');
 
   // Exports and the print page at the A-format's true size.
   await page.locator('#sheet-paper').selectOption('A1');
