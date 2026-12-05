@@ -24,7 +24,7 @@ Optional --glb <approved-derived.glb> only when actual registered visualisation 
 
 Deploy origin and canonical proxy together. Configure Access for /sightline/context/admin/* and exact owner; allow anonymous /sightline/view/*. Preserve signed assertion forwarding to admin and HTTP 101. Proxy CSP permits Turnstile only on Sightline app page. Preserve no-store for manifest/admin/alias/create, public-only derivative cache headers. Verify rate-limit namespace uniqueness, set production Turnstile keys, apply custom Access login template if plan supports it. No private source assets in GitHub.
 
-Acceptance: anonymous old legacy link opens actual R04; non-owner PUT fails, exact owner can save; two anonymous viewers update; local and cloud creation work with distinct opaque IDs; no original CAD or private metadata returned; latest actual raster/scale/counts/coverage; iOS pinch; geometry lazy loading. CI tests do not verify actual production artifacts or live Cloudflare configuration.
+Acceptance: anonymous legacy link opens actual R04; non-owner PUT fails, exact owner can save; two anonymous viewers update; local and cloud creation work with distinct opaque IDs; no original CAD or private metadata returned; latest actual raster/scale/counts/coverage; iOS pinch; geometry lazy loading. CI tests do not verify actual production artifacts or live Cloudflare configuration.
 
 ## Add a geometry derivative to an existing live project
 
