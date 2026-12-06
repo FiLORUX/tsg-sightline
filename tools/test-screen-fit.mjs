@@ -161,7 +161,7 @@ function fitted(target, plan, at) {
 try {
   const VIEWPORTS = [
     [{ width: 1440, height: 900 }], [{ width: 1512, height: 860 }], [{ width: 1728, height: 1000 }],
-    [{ width: 1920, height: 1080 }], [{ width: 2560, height: 1300 }], [{ width: 1180, height: 820 }, true],
+    [{ width: 1000, height: 760 }], [{ width: 1920, height: 1080 }], [{ width: 2560, height: 1300 }], [{ width: 1180, height: 820 }, true],
     [{ width: 820, height: 1180 }, true], [{ width: 390, height: 844 }, true]
   ];
   for (const [viewport, touch] of VIEWPORTS) for (const owner of [true, false]) {
@@ -181,6 +181,32 @@ try {
     await page.waitForTimeout(300);
     s = await screen(page);
     fitted(s.sheet, s.plan, `${at} panel back`);
+    await page.context().close();
+  }
+
+  // The transient bars float over the plan alone, never over the header or
+  // the footer, whatever height those take: the mode bar and a hint while
+  // measuring, the restore bar, and on a wide screen the previs pane.
+  for (const [viewport, touch] of [[{ width: 1000, height: 760 }], [{ width: 1440, height: 900 }], [{ width: 390, height: 844 }, true]]) {
+    const at = `${viewport.width}x${viewport.height} transient`;
+    const page = await open(viewport, { owner: true, touch });
+    await page.locator('#mode-measure').click();
+    await page.evaluate(() => {
+      const hint = document.getElementById('hint'); hint.textContent = 'Set installed boom length in Spatial boom configuration.'; hint.classList.add('is-visible');
+      document.getElementById('restore-bar').hidden = false;
+    });
+    await page.waitForTimeout(200);
+    const bars = await page.evaluate(() => Object.fromEntries(['#plan', '#mode-bar', '#hint', '#restore-bar', '.plan-header', '#placement-notice', '.plan-controls'].map((sel) => {
+      const r = document.querySelector(sel).getBoundingClientRect(); return [sel, { x: r.x, y: r.y, w: r.width, h: r.height }];
+    })));
+    const inside = (r, p) => r.x >= p.x - 0.5 && r.y >= p.y - 0.5 && r.x + r.w <= p.x + p.w + 0.5 && r.y + r.h <= p.y + p.h + 0.5;
+    for (const sel of ['#mode-bar', '#hint', '#restore-bar']) assert.ok(inside(bars[sel], bars['#plan']), `${at}: ${sel} within the plan (${JSON.stringify(bars[sel])} in ${JSON.stringify(bars['#plan'])})`);
+    if (viewport.width > 900) {
+      await page.locator('#action-previs').click();
+      await page.waitForTimeout(300);
+      const pane = await page.locator('#previs-pane').boundingBox(), plan = await page.locator('#plan').boundingBox();
+      assert.ok(inside({ x: pane.x, y: pane.y, w: pane.width, h: pane.height }, { x: plan.x, y: plan.y, w: plan.width, h: plan.height }), `${at}: the previs pane stands within the plan, clear of the footer`);
+    }
     await page.context().close();
   }
 
@@ -211,7 +237,7 @@ try {
   await page.context().close();
 
   assert.deepEqual(errors, []);
-  console.log('Screen fit: chrome outside the plan at eight window sizes, owner and public; an even 24 px fit of the sheet and, in Plan only, of the drawing; the fit follows window, panel and paper until a zoom; 1:200 on A1 passed');
+  console.log('Screen fit: chrome outside the plan at nine window sizes, transient bars within the plan, owner and public; an even 24 px fit of the sheet and, in Plan only, of the drawing; the fit follows window, panel and paper until a zoom; 1:200 on A1 passed');
 } finally {
   await browser.close();
   server.close();
