@@ -1331,6 +1331,14 @@
   const BAND_MAX=6;
   // The ends of two edges meet within this many pixels at a corner.
   const CORNER=2;
+  // A viewport frame is the outer limit of the plan: beyond it lies only
+  // the sheet's margin, which holds at most a border line or two, and on
+  // one side the title block. So at least three sides must be clear out to
+  // the raster's edge: no more than MARGIN_LINES full-length lines and
+  // stray ink under MARGIN_INK of the strip. A rectangle inside the plan
+  // (a pitch, a stage, a building's walls) has seating, rooms or doors
+  // beyond it and fails; that is what keeps it from cropping the plan.
+  const CLEAR_SIDES=3,MARGIN_LINES=2,MARGIN_INK=0.002,MARGIN_GAP=3;
 
   // Mean channel value per pixel; a transparent pixel is paper.
   function luminance(rgba,width,height){
@@ -1390,19 +1398,46 @@
     return dark>=HALO_SHARE*(to-from+1);
   }
 
+  // Whether the strip outside one side of a candidate frame is clear: the
+  // rows (or columns) from the raster's edge up to the frame line, limited
+  // to the frame's extent along that side. A row inked over most of the
+  // extent is a margin line; a run of adjacent ones counts once.
+  function clearBeyond(lum,width,from,to,a0,a1,vertical){
+    if(to<from)return true;
+    const len=a1-a0+1;let lines=0,inLine=false,stray=0;
+    for(let i=from;i<=to;i++){
+      let ink=0;
+      for(let a=a0;a<=a1;a++)if(lum[vertical?a*width+i:i*width+a]<INK)ink++;
+      const line=ink>=SPAN*len;
+      if(line&&!inLine)lines++;
+      inLine=line;
+      if(!line)stray+=ink;
+    }
+    return lines<=MARGIN_LINES&&stray<=MARGIN_INK*len*(to-from+1);
+  }
+  function clearSides(lum,width,height,top,bottom,left,right){
+    const x0=left.lo,x1=right.hi,y0=top.lo,y1=bottom.hi;
+    return [
+      clearBeyond(lum,width,0,top.lo-MARGIN_GAP,x0,x1,false),
+      clearBeyond(lum,width,bottom.hi+MARGIN_GAP,height-1,x0,x1,false),
+      clearBeyond(lum,width,0,left.lo-MARGIN_GAP,y0,y1,true),
+      clearBeyond(lum,width,right.hi+MARGIN_GAP,width-1,y0,y1,true),
+    ].filter(Boolean).length>=CLEAR_SIDES;
+  }
+
   // The viewport as whole pixels inside its frame lines: {x, y, width,
   // height}, or null when the raster has no closed frame. Of all the closed
   // rectangles the lines form, the smallest that still qualifies is the
   // viewport: a supplier's sheet nests the plan's viewport inside the
   // sheet border, with the title block's band below it inside the same
   // outer frame, and the viewport is the innermost of those that still
-  // holds most of the sheet.
+  // holds most of the sheet and has clear margin beyond it.
   function detect(rgba,width,height){
     if(!(width>=32&&height>=32)||rgba.length<width*height*4)return null;
     const lum=luminance(rgba,width,height);
     const rows=bands(lum,width,height,false),cols=bands(lum,width,height,true);
     const covers=(band,a,b)=>band.from<=a+CORNER&&band.to>=b-CORNER;
-    let best=null;
+    const candidates=[];
     for(let t=0;t<rows.length;t++)for(let b=t+1;b<rows.length;b++)for(let l=0;l<cols.length;l++)for(let r=l+1;r<cols.length;r++){
       const top=rows[t],bottom=rows[b],left=cols[l],right=cols[r];
       const x0=left.lo,x1=right.hi,y0=top.lo,y1=bottom.hi;
@@ -1411,8 +1446,12 @@
       const box={x0:left.hi+1,y0:top.hi+1,x1:right.lo-1,y1:bottom.lo-1};
       const area=(box.x1-box.x0+1)*(box.y1-box.y0+1);
       if(box.x1<box.x0||box.y1<box.y0||area<AREA*width*height)continue;
-      if(!best||area<best.area)best={...box,area};
+      candidates.push({...box,area,top,bottom,left,right});
     }
+    // The margin check scans whole strips, so it runs smallest first and
+    // stops at the first rectangle that passes.
+    candidates.sort((a,b)=>a.area-b.area);
+    const best=candidates.find(c=>clearSides(lum,width,height,c.top,c.bottom,c.left,c.right));
     if(!best)return null;
     // The anti-aliased half of each frame line belongs to the line.
     for(let n=0;n<HALO_MAX&&best.x1-best.x0>2&&haloLine(lum,width,best.x0,best.y0,best.y1,true);n++)best.x0++;
