@@ -363,10 +363,11 @@ try{
     // A read-only viewer cannot crop, and its keys change nothing.
     assert(await v.locator('#action-crop-plan').isDisabled(),'Crop plan locked for a viewer');
     await v.keyboard.press('Enter');assert.equal(await v.locator('#readout-crop').textContent(),'');await live(v,'12 · Current');
-    // The client, the sheet notes and the crop are not carried by a live
-    // save, so a local change to one is a local source change, never lost.
-    await b.locator('#meta-client').fill('CLIENT A');await live(b,'Local source change');
-    assert(await b.locator('#live-save').isDisabled(),'a source change cannot be saved over the publication');
+    // The title block travels with a live save, so a change to it is an
+    // ordinary unsaved change; a change to the drawing's frame still is not.
+    await b.locator('#meta-client').fill('CLIENT A');await live(b,'12 · Unsaved changes');
+    assert(await b.locator('#live-save').isEnabled(),'a title field can be saved to the project');
+    assert.doesNotMatch(await b.locator('#live-indicator').textContent(),/Local source change/);
     await b.locator('#meta-client').fill('');await live(b,'12 · Current');
     assert.deepEqual(errs,[]);
     console.log('Shared publication: two editors, mobile viewer, live save propagation, retained view, no repeated raster fetch and conflict resolution passed.');

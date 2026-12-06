@@ -5267,6 +5267,7 @@
       renderTitleBlock();
       updatePlotReadout();
       scheduleAutosave();
+      scheduleLiveStatus();
     });
   }
   // The client and the notes add or grow fields in the panel, and the
@@ -7298,16 +7299,38 @@
   const livePath=id=>new URL('./view/project/'+id+'.json',location.href.split('#')[0]).href;
   const adminPath=id=>new URL('./context/admin/project/'+id+'.json',location.href.split('#')[0]).href;
   const liveAssetPath=(id,name)=>new URL('./view/project/'+id+'/asset/'+name,location.href.split('#')[0]).href;
+  // What Save to project sends: the plot, every field of the title block
+  // and the base drawing's crop and reference. The Worker publishes the
+  // public title fields and the crop, and keeps the client, the sheet notes,
+  // the drawing number and the reference for the owner alone.
   function editablePlot(){
-    return {cameras:state.cameras,dimensions:state.dimensions,nextNumber:state.nextNumber,sheet:{...state.sheet}};
+    const value=id=>el(id).value,underlay=plainObject(state.underlay)?state.underlay:{};
+    const crop=plainObject(underlay.crop)?underlay.crop:null,reference=typeof underlay.reference==='string'?underlay.reference:'';
+    return {cameras:state.cameras,dimensions:state.dimensions,nextNumber:state.nextNumber,sheet:{...state.sheet},
+      meta:{production:value('meta-production'),venue:value('meta-venue'),date:value('meta-date'),revision:value('meta-revision'),author:value('meta-author'),
+        client:loadedText('client',value('meta-client')),notes:loadedText('notes',value('meta-notes')),drawingNumber:loadedText('drawingNumber',value('meta-drawing-number'))},
+      underlay:{...(crop?{crop:{x:crop.x,y:crop.y,width:crop.width,height:crop.height}}:{}),...(reference?{reference}:{})}};
   }
   function editSignature(){return JSON.stringify(editablePlot())}
-  // The crop, the base drawing reference, the client, the sheet notes and
-  // the drawing number are part of the drawing's frame: a live save does not carry them, so a local
-  // change to any of them is a local source change, never a silent loss.
-  function frameSignature(){return [state.content.width,state.content.height,state.pxPerMetre,el('meta-production').value,el('meta-venue').value,el('meta-revision').value,state.calibrated,JSON.stringify(state.scaleEvidence),JSON.stringify(state.underlay),el('meta-client').value,el('meta-notes').value,el('meta-drawing-number').value].join('\u001f')}
+  // The drawing's frame is what a live save does not carry: its size, scale
+  // and calibration, and anything under the underlay besides the crop and
+  // the reference. A local change to it is a local source change, never a
+  // silent loss.
+  function frameSignature(){const {crop,reference,...rest}=plainObject(state.underlay)?state.underlay:{};return [state.content.width,state.content.height,state.pxPerMetre,state.calibrated,JSON.stringify(state.scaleEvidence),JSON.stringify(rest)].join('\u001f')}
   function isDirty(l){return !!l.baseline&&(editSignature()!==l.baseline||frameSignature()!==l.frame||state.background!==l.background||state.vector!==l.vector||state.logo!==l.logo)}
   function canSave(l){return frameSignature()===l.frame&&state.background===l.background&&state.vector===l.vector&&state.logo===l.logo}
+  // The owner's own fields reach the editor only through his authenticated
+  // read. Until they are loaded for the current version, a save would send
+  // them empty and erase them, so nothing is saved.
+  const ownerReady=l=>l.role!=='editor'||l.ownerVersion===l.etag;
+  // The Worker's limits for Save to project (LIVE_META and OWNER_FIELDS in
+  // worker/private-context.mjs). It refuses a longer value whole rather
+  // than cut it, so the field is named here before anything is sent.
+  const LIVE_LIMITS=[['production','Production',256],['venue','Venue',256],['date','Date',32],['revision','Revision',256],['author','Drawn by',256],['client','Client',256],['notes','Sheet notes',4096],['drawingNumber','Drawing number',256],['reference','Base drawing reference',256]];
+  function liveTooLong(edit){
+    for(const [key,label,max] of LIVE_LIMITS){const v=key==='reference'?edit.underlay.reference||'':edit.meta[key];if(v.length>max)return `${label} is too long to save to the project: at most ${max} characters.`}
+    return '';
+  }
   let liveStatusFrame=0;
   function scheduleLiveStatus(){if(liveStatusFrame)return;liveStatusFrame=requestAnimationFrame(()=>{liveStatusFrame=0;updateLiveStatus()})}
   function updateLiveStatus(){
@@ -7315,9 +7338,9 @@
     document.querySelector('.workspace').classList.toggle('public-viewer',Boolean(l&&l.role!=='editor'));
     el('action-publish').disabled=Boolean(l||state.privateContextLoaded||state.sharedContext&&state.sharedContext.status!=='missing');
     if(!l){el('action-save-project').textContent='Save local';applyViewerControls();return}
-    const dirty=isDirty(l),stateLabel=l.status==='conflict'?'Local draft · update available':l.status==='offline'?'Offline · last checked '+new Date(l.checked||Date.now()).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):l.status==='saving'?'Saving…':l.status==='syncing'?'Updating…':dirty?'Unsaved changes':'Current';
+    const dirty=isDirty(l),stateLabel=l.status==='conflict'?'Local draft · update available':l.status==='offline'?'Offline · last checked '+new Date(l.checked||Date.now()).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):l.status==='saving'?'Saving…':l.status==='syncing'||!ownerReady(l)?'Updating…':dirty?'Unsaved changes':'Current';
     bar.dataset.state=l.status;el('live-indicator').textContent=(l.revision||'Project')+' · '+(l.sequence||'')+' · '+stateLabel;
-    el('live-save').hidden=l.role!=='editor';el('live-save').disabled=!dirty||l.busy||l.status==='conflict'||l.status==='offline'||!canSave(l);
+    el('live-save').hidden=l.role!=='editor';el('live-save').disabled=!dirty||l.busy||l.status==='conflict'||l.status==='offline'||!canSave(l)||!ownerReady(l);
     el('live-owner').hidden=l.role==='editor';el('live-fork').hidden=l.role==='editor'&& !dirty;
     el('live-latest').hidden=l.status!=='conflict';el('live-copy').hidden=!dirty;
     el('live-retry').hidden=l.status!=='offline';
@@ -7348,9 +7371,9 @@
     if(!p.vector&&!record.assets?.background&&record.viewKind!=='position-study')throw Error('No current drawing');
     return p;
   }
-  async function applyPublication(l,record,res,{initial=false}={}){
+  async function applyPublication(l,record,res,{initial=false,owner=false,same=false}={}){
     const p=validatePublication(record,l.id);
-    if(!initial&&record.sequence<=l.sequence)throw Error('Publication did not advance');
+    if(!initial&&!same&&record.sequence<=l.sequence)throw Error('Publication did not advance');
     const etag=publicationVersion(res);if(!liveTagPattern.test(etag||''))throw Error('Missing strong project version');
     const asset=record.assets?.background,oldAsset=l.assets?.background,oldGeom=l.assets?.geometry,newGeom=record.assets?.geometry;
     let bg=null;
@@ -7372,6 +7395,7 @@
     l.sequence=record.sequence;l.revision=String(p.meta.revision);l.etag=etag;l.assets=record.assets||{};
     l.role=ownerSession?'editor':'viewer';l.checked=Date.now();l.pending=false;l.forceLatest=false;l.status='ready';
     l.background=state.background;l.vector=state.vector;l.logo=state.logo;l.registrationSource=p.previs?.registration||null;l.frame=frameSignature();l.baseline=editSignature();
+    if(owner)l.ownerVersion=etag;
     if(sameFrame){state.view=view;if(state.cameras.some(c=>c.id===selectedId))state.selectedId=selectedId;applyView();render()}
     if(retainedModel){previs.model=retainedModel.model;previs.name=retainedModel.name;previs.scope=safeGeometryScope(newGeom?.scope,newGeom?.limitations);previs.limitations=safeGeometryLimitations(newGeom?.limitations);previs.registration=retainedModel.registration;invalidatePoint();queuePrevis()}
     else{l.loadedGeometry=null;if(!el('previs-pane').hidden)void ensureLiveGeometry()}
@@ -7381,7 +7405,7 @@
     validatePublication(record,ctx.id);stopLive();
     const l={id:record.projectId,url:livePath(record.projectId),status:'syncing',sequence:0,role:'viewer',busy:true,baseline:null,assets:{},checked:0};
     state.live=l;
-    try{await applyPublication(l,record,res,{initial:true});l.busy=false;updateLiveStatus();connectLive(l);scheduleLiveCheck(l);if(ownerIntent())void checkOwner()}
+    try{await applyPublication(l,record,res,{initial:true});l.busy=false;updateLiveStatus();connectLive(l);scheduleLiveCheck(l);if(ownerSession)void refreshLive(l);if(ownerIntent())void checkOwner()}
     catch(err){stopLive();state.sharedContext=ctx;throw err}
   }
   function openLiveLink(id){
@@ -7412,21 +7436,25 @@
     if(document.visibilityState==='hidden'&&!force)return;
     if(drag.kind||touches.size){scheduleLiveCheck(l,400);return}
     l.busy=true;
+    // The owner reads through his own route, which returns the same version
+    // with his own fields; an expired owner session falls back to the view.
+    const owner=ownerSession,ownerMissing=owner&&l.ownerVersion!==l.etag;
     try{
-      const requestHeaders={};if(l.etag&&!force)requestHeaders['If-None-Match']=l.etag;
-      const res=await fetch(l.url,{credentials:'omit',redirect:'manual',cache:'no-store',headers:requestHeaders});
+      const requestHeaders={};if(l.etag&&!force&&!ownerMissing)requestHeaders['If-None-Match']=l.etag;
+      const res=await fetch(owner?adminPath(l.id):l.url,{credentials:owner?'same-origin':'omit',redirect:'manual',cache:'no-store',headers:requestHeaders});
       if(state.live!==l)return;
+      if(owner&&(res.type==='opaqueredirect'||res.status===401||res.status===403)){ownerSession=false;l.role='viewer';l.needsRefresh=true;return}
       if(res.type==='opaqueredirect'||res.status===401){loseAccess(l,'auth');return}
       if(res.status===403){loseAccess(l,'denied');return}
       l.role=ownerSession?'editor':'viewer';
       if(res.status===304){l.checked=Date.now();if(l.status!=='conflict')l.status='ready';return}
       if(!res.ok)throw Error('Publication unavailable');
       const record=await res.json();validatePublication(record,l.id);
-      if(record.sequence===l.sequence&&publicationVersion(res)===l.etag){l.checked=Date.now();l.status='ready';return}
-      if(record.sequence<=l.sequence)throw Error('Stale publication');
+      if(record.sequence===l.sequence&&publicationVersion(res)===l.etag&&!ownerMissing){l.checked=Date.now();l.status='ready';return}
+      if(record.sequence<l.sequence||record.sequence===l.sequence&&!ownerMissing)throw Error('Stale publication');
       if(isDirty(l)&&!force){l.status='conflict';l.pending=true;return}
       l.forceLatest=force;l.status='syncing';updateLiveStatus();
-      await applyPublication(l,record,res);
+      await applyPublication(l,record,res,{owner,same:record.sequence===l.sequence});
     }catch(err){if(state.live===l){l.forceLatest=false;if(l.status!=='conflict')l.status='offline'}}
     finally{if(state.live===l){l.busy=false;updateLiveStatus();const again=l.needsRefresh;l.needsRefresh=false;scheduleLiveCheck(l,again?50:undefined)}}
   }
@@ -7435,7 +7463,10 @@
     if(l.role!=='editor'){await saveProject(true);return}
     if(l.busy||l.status==='conflict'||l.status==='offline')return;
     if(!canSave(l)){showHint('Source drawing or scale changed locally. Export a copy; publish the revised source separately.',true,5000);return}
-    const body=editSignature();if(body===l.baseline)return;
+    if(!ownerReady(l)){void refreshLive(l);return}
+    if(editSignature()===l.baseline)return;
+    const edit=editablePlot(),tooLong=liveTooLong(edit);if(tooLong){showHint(tooLong,true,5000);return}
+    const body=JSON.stringify(edit);
     l.busy=true;l.status='saving';updateLiveStatus();
     try{
       const res=await fetch(adminPath(l.id),{method:'PUT',credentials:'same-origin',redirect:'manual',cache:'no-store',headers:{'Content-Type':'application/json','If-Match':l.etag},body});
@@ -7445,7 +7476,7 @@
       if(!res.ok)throw Error('Save failed');
       const ack=await res.json(),etag=publicationVersion(res);
       if(ack.sequence!==l.sequence+1||!liveTagPattern.test(etag||''))throw Error('Save acknowledgement invalid');
-      l.sequence=ack.sequence;l.etag=etag;l.baseline=body;l.checked=Date.now();l.status='ready';
+      l.sequence=ack.sequence;l.etag=etag;l.ownerVersion=etag;l.baseline=body;l.checked=Date.now();l.status='ready';
       showHint('Saved to shared project',true,1800);
     }catch{if(state.live===l)l.status='offline'}
     finally{if(state.live===l){l.busy=false;updateLiveStatus();scheduleLiveCheck(l,100)}}
@@ -7480,7 +7511,7 @@
     try{
       const res=await fetch(new URL('./context/admin/session',location.href.split('#')[0]),{credentials:'same-origin',redirect:'manual',cache:'no-store'});
       ownerSession=res.ok&&res.headers.get('content-type')?.includes('application/json')&&(await res.json()).role==='editor';
-      if(state.live&&state.live.role!==(ownerSession?'editor':'viewer')){state.live.role=ownerSession?'editor':'viewer';updateLiveStatus();render()}
+      if(state.live&&state.live.role!==(ownerSession?'editor':'viewer')){state.live.role=ownerSession?'editor':'viewer';updateLiveStatus();render();if(ownerSession)void refreshLive(state.live)}
       el('owner-status').textContent=ownerSession?'Owner session active.':'Continue through Cloudflare Access, then return to this tab.';
       if(ownerSession&&el('owner-dialog').open)el('owner-dialog').close();
     }catch{ownerSession=false;if(state.live){state.live.role='viewer';updateLiveStatus()}el('owner-status').textContent='Could not verify the editor session. Try again.'}
