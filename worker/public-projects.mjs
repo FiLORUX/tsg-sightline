@@ -31,6 +31,9 @@ export function publicEdit(input){
 function publicUnderlay(u){
   if(!u||typeof u!=='object'||Array.isArray(u))return {};
   const c=u.crop;
+  // An explicit "no crop" is published as such, so a viewer sees the whole
+  // raster the owner chose rather than the frame found on it.
+  if(c===null)return {underlay:{crop:null}};
   if(!c||typeof c!=='object'||!['x','y','width','height'].every(n=>Number.isSafeInteger(c[n])&&c[n]>=0&&c[n]<=100000))return {};
   return {underlay:{crop:{x:c.x,y:c.y,width:c.width,height:c.height}}};
 }

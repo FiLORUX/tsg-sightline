@@ -40,7 +40,10 @@ const bucket = {
 const env = { SIGHTLINE_CONTEXTS: bucket, SIGHTLINE_ACCESS_ISSUER: issuer, SIGHTLINE_ACCESS_AUD: aud };
 
 // A light grey PNG with a dark rectangle inset by a twentieth: a scan whose
-// drawing does not reach its edges.
+// drawing does not reach its edges. The rectangle's top edge is broken in
+// the middle, so it is linework rather than a closed frame: these checks
+// are about the uncropped plan, and the frame the editor finds and crops
+// to on a supplier's sheet is covered by test-auto-frame.mjs.
 function png(width, height) {
   const chunk = (type, body) => {
     const len = Buffer.alloc(4); len.writeUInt32BE(body.length);
@@ -52,8 +55,8 @@ function png(width, height) {
   const ix = Math.round(width / 20), iy = Math.round(height / 20);
   for (let y = 0; y < height; y++) {
     rows[y * (width + 1)] = 0;
-    const edgeRow = y === iy || y === height - iy;
-    for (let x = ix; x <= width - ix; x++) if (edgeRow || ((x === ix || x === width - ix) && y > iy && y < height - iy)) rows[y * (width + 1) + 1 + x] = 0x30;
+    const edgeRow = y === iy || y === height - iy, gap = (x) => y === iy && Math.abs(x - width / 2) < 40;
+    for (let x = ix; x <= width - ix; x++) if (edgeRow && !gap(x) || ((x === ix || x === width - ix) && y > iy && y < height - iy)) rows[y * (width + 1) + 1 + x] = 0x30;
   }
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }

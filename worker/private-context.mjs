@@ -92,14 +92,16 @@ const cropOf=c=>plain(c)&&Object.keys(c).length===4&&['x','y','width','height'].
 function titleEdit(current,edit){
   const {meta,underlay}=edit;
   if(meta!==undefined&&(!plain(meta)||!Object.keys(meta).every(k=>k in LIVE_META||k in OWNER_FIELDS&&k!=='reference')||!Object.keys(LIVE_META).every(k=>text(meta[k],LIVE_META[k]))||!['client','notes','drawingNumber'].every(k=>meta[k]===undefined||text(meta[k],OWNER_FIELDS[k]))))throw Error('Invalid title block');
-  if(underlay!==undefined&&(!plain(underlay)||!Object.keys(underlay).every(k=>k==='crop'||k==='reference')||underlay.crop!==undefined&&!cropOf(underlay.crop)||underlay.reference!==undefined&&!text(underlay.reference,OWNER_FIELDS.reference)))throw Error('Invalid underlay');
+  if(underlay!==undefined&&(!plain(underlay)||!Object.keys(underlay).every(k=>k==='crop'||k==='reference')||underlay.crop!==undefined&&underlay.crop!==null&&!cropOf(underlay.crop)||underlay.reference!==undefined&&!text(underlay.reference,OWNER_FIELDS.reference)))throw Error('Invalid underlay');
   const project={...current.project};
   if(meta)project.meta={...project.meta,...Object.fromEntries(Object.keys(LIVE_META).map(k=>[k,meta[k]]))};
   if(underlay){
     // Only the crop belongs to the drawing; anything else an older record
-    // kept under its underlay is left as it was.
+    // kept under its underlay is left as it was. A crop of null is the
+    // owner's explicit "no crop", kept so the editor does not apply the
+    // raster's own frame again.
     const {crop,reference,...rest}=plain(project.underlay)?project.underlay:{};
-    const next={...rest,...(underlay.crop?{crop:{x:underlay.crop.x,y:underlay.crop.y,width:underlay.crop.width,height:underlay.crop.height}}:{})};
+    const next={...rest,...(underlay.crop?{crop:{x:underlay.crop.x,y:underlay.crop.y,width:underlay.crop.width,height:underlay.crop.height}}:underlay.crop===null?{crop:null}:{})};
     if(Object.keys(next).length)project.underlay=next;else delete project.underlay;
   }
   // An edit without a title block or an underlay (a client from before

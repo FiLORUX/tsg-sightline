@@ -669,7 +669,12 @@ try {
   const hall = await open();
   const plan = { width: 1200, height: 800 };
   const CROP = { x: 31, y: 31, width: 1138, height: 618 };
-  const hallRaster = await hall.evaluate(({ width, height }) => {
+  // The editor finds a closed frame on a raster and crops to it when the
+  // project has no crop of its own (test-auto-frame.mjs). The older-project
+  // and crop-mode checks below are about a project without any crop, so
+  // they use the same sheet with both frames broken by a 40 px gap in every
+  // edge, which no frame detection may close.
+  const drawHall = (open) => hall.evaluate(({ width, height, open }) => {
     const c = document.createElement('canvas'); c.width = width; c.height = height;
     const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, width, height);
     g.fillStyle = '#000000';
@@ -677,9 +682,14 @@ try {
       g.fillRect(at, at, width - 2 * at, 1); g.fillRect(at, height - at - 1, width - 2 * at, 1);
       g.fillRect(at, at, 1, height - 2 * at); g.fillRect(width - at - 1, at, 1, height - 2 * at);
     }
+    if (open) {
+      g.fillStyle = '#ffffff';
+      g.fillRect(width / 2 - 20, 0, 40, height); g.fillRect(0, height / 2 - 20, width, 40);
+    }
     g.fillStyle = '#c0c0c0'; g.fillRect(31, 650, width - 62, 50);
     return c.toDataURL('image/png');
-  }, plan);
+  }, { ...plan, open });
+  const hallRaster = await drawHall(false), hallOpenRaster = await drawHall(true);
   const hallCameras = [
     { ...cam('h1', '1', 'handheld', 300, 300, 0), rf: true },
     cam('h2', '2', 'tripodHeavy', 600, 300, 0),
@@ -736,7 +746,7 @@ try {
   });
 
   // An older save, without underlay, client or notes, round-trips byte for byte.
-  await loadText(hall, JSON.stringify(hallProject()));
+  await loadText(hall, JSON.stringify(hallProject({ background: { href: hallOpenRaster, ...plan } })));
   const first = await save(hall);
   const firstProject = JSON.parse(first);
   assert.ok(!('underlay' in firstProject) && !('client' in firstProject.meta) && !('notes' in firstProject.meta) && !('drawingNumber' in firstProject.meta), 'nothing new written into an older project');
@@ -749,7 +759,7 @@ try {
     meta: { production: 'Example Event', venue: 'Example Arena Hall', date: '2026-02-14', revision: 'R7', author: 'Test' },
     sheet: { paper: 'A1', ratio: 'fit' }, content: plan, pxPerMetre: 10, calibrated: true,
     scaleEvidence: { status: 'verified', method: 'Synthetic reference', source: 'Synthetic', pxPerMetre: 10 },
-    previs: firstProject.previs, plotRatio: null, background: { href: hallRaster, ...plan }, vector: null, logo: null,
+    previs: firstProject.previs, plotRatio: null, background: { href: hallOpenRaster, ...plan }, vector: null, logo: null,
     cameras: firstProject.cameras, dimensions: [], nextNumber: 5
   }, null, 2);
   await loadText(hall, handText);

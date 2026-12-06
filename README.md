@@ -39,7 +39,12 @@ before anyone unloads a truck.
   the way CAD software records itself on a sheet; the heading names the document.
   A base drawing can be cropped to its drawing area, so its own frame and title
   block stay off the sheet; the project file keeps the whole drawing, and exports
-  and the public view carry only the cropped part. The view is bounded by a
+  and the public view carry only the cropped part. A raster opened without a
+  crop is examined once for a closed frame of long dark lines round most of
+  the sheet; the innermost such rectangle, the supplier's drawing viewport, is
+  applied as a detected crop until the operator adjusts it, saves it or
+  clears it, and a cleared choice is saved as an explicit `"crop": null`. The
+  public view shows a detected crop only once the owner has saved it. The view is bounded by a
   0.25 mm line on its edge, or on the cut where a fixed scale overflows the
   paper, and a view title stands under it: a bubble numbered 1, the document
   type and the scale, after the NCS view title, with the graphic scale on its
