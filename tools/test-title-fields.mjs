@@ -94,14 +94,14 @@ try {
     assert.equal(await page.locator('#meta-author').inputValue(), '', 'the field stays empty');
     assert.equal(await page.locator('#meta-author').evaluate((n) => n.placeholder), 'A. Example', 'the last saved author is offered');
     const sheetText = () => page.locator('#layer-titleblock').evaluate((n) => [...n.querySelectorAll('[data-lettering]')].map((t) => t.getAttribute('aria-label')).join('|'));
-    assert.doesNotMatch(await sheetText(), /A\. Example/i, 'an offered name is not on the sheet until saved');
+    assert.match(await sheetText(), /A\. Example/i, 'the sheet letters the offered name, so a print before saving carries it');
     await page.waitForTimeout(1000);
     const autosaved = await page.evaluate(() => JSON.parse(localStorage.getItem('tsg-sightline/autosave') || '{}'));
     assert.equal(autosaved.meta?.author, '', 'the autosave does not carry an offered name');
     const saved = JSON.parse(await save(page));
     assert.equal(saved.meta.author, 'A. Example', 'saving writes the offered name');
     assert.equal(await page.locator('#meta-author').inputValue(), 'A. Example');
-    assert.match(await sheetText(), /A\. Example/i, 'and the sheet then shows it');
+    assert.match(await sheetText(), /A\. Example/i, 'and the sheet still shows it');
     await page.context().close();
 
     // Site data blocked: no suggestion, no error, saving works.

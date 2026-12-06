@@ -1839,7 +1839,7 @@
   ] };
   function revisionTable() {
     const revision = el('meta-revision').value.trim();
-    const values = [revisionCode(revision), revisionDescription(revision), el('meta-date').value.trim(), el('meta-author').value.trim()];
+    const values = [revisionCode(revision), revisionDescription(revision), el('meta-date').value.trim(), sheetAuthor()];
     const cells = values.map((value, i) => (value ? wrapNote('', value, REVISION.columns[i].w - 2.4).lines : []));
     const lines = Math.max(1, ...cells.map((lines) => lines.length));
     const h = Math.ceil((NOTE_HEIGHT + PANEL.line * (lines - 1) + 6.5) / REVISION.row - 1e-9) * REVISION.row;
@@ -3835,7 +3835,7 @@
       const large = height > 2.5 && measureText(value, height) <= w - 2.4 && inkClear(value, left, top + 7.6, height, 'start', avoid);
       sheetText(block, value, left, top + (large ? 7.6 : 7.3), large ? height : 2.5, { width: w - 2.4, field: text });
     };
-    field(owner, 0, 55, 'Created by', el('meta-author').value.trim());
+    field(owner, 0, 55, 'Created by', sheetAuthor());
     field(125, 0, 55, 'Approved by', '');
     field(owner, 9, 55, 'Document type', documentType());
     // The field's caption already says Scale, so the value is the ratio alone
@@ -5295,17 +5295,22 @@
   el('meta-date').addEventListener('input', () => { if (issueDate.revised) issueDate.kept = true; });
 
   // Drawn by, when empty in the owner's editor, offers the last author name
-  // this browser saved a project with, as the field's placeholder: it is
-  // written into the project only when the owner saves it to a file, and a
-  // read-only view never shows it. Storage may be unavailable (a private
-  // window, blocked site data), so every access is guarded and the field
-  // then simply has no suggestion.
+  // this browser saved a project with, as the field's placeholder. It is
+  // the owner's own name: the sheet already letters it, so a print before
+  // saving carries the name the save will write, and Save writes it into
+  // the project, to a file or to the shared project alike. A read-only view
+  // never shows it. Storage may be unavailable (a private window, blocked
+  // site data), so every access is guarded and the field then simply has no
+  // suggestion.
   const AUTHOR_KEY = 'tsg-sightline/author';
   let authorSuggestion = '';
   try { authorSuggestion = String(localStorage.getItem(AUTHOR_KEY) || '').trim().slice(0, 200); } catch { authorSuggestion = ''; }
   function rememberAuthor(name) {
     authorSuggestion = name;
     try { localStorage.setItem(AUTHOR_KEY, name); } catch { /* No storage: the name is not offered next time. */ }
+  }
+  function sheetAuthor() {
+    return el('meta-author').value.trim() || (isPublicViewer() ? '' : authorSuggestion);
   }
   function updateAuthorSuggestion() {
     const shown = isPublicViewer() ? '' : authorSuggestion;
@@ -7466,6 +7471,9 @@
     if(!ownerReady(l)){void refreshLive(l);return}
     if(editSignature()===l.baseline)return;
     const edit=editablePlot(),tooLong=liveTooLong(edit);if(tooLong){showHint(tooLong,true,5000);return}
+    // An empty Drawn by takes the name this browser remembers from the
+    // owner's own earlier save, as a file save does.
+    const suggested=!edit.meta.author.trim()&&authorSuggestion?authorSuggestion:'';if(suggested)edit.meta.author=suggested;
     const body=JSON.stringify(edit);
     l.busy=true;l.status='saving';updateLiveStatus();
     try{
@@ -7477,6 +7485,8 @@
       const ack=await res.json(),etag=publicationVersion(res);
       if(ack.sequence!==l.sequence+1||!liveTagPattern.test(etag||''))throw Error('Save acknowledgement invalid');
       l.sequence=ack.sequence;l.etag=etag;l.ownerVersion=etag;l.baseline=body;l.checked=Date.now();l.status='ready';
+      if(suggested&&!el('meta-author').value.trim()){el('meta-author').value=suggested;render()}
+      if(edit.meta.author.trim())rememberAuthor(edit.meta.author.trim());
       showHint('Saved to shared project',true,1800);
     }catch{if(state.live===l)l.status='offline'}
     finally{if(state.live===l){l.busy=false;updateLiveStatus();scheduleLiveCheck(l,100)}}

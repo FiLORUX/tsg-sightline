@@ -228,8 +228,44 @@ try {
     await page.context().close();
   }
 
+  // The remembered author: an empty Drawn by in the owner's editor takes the
+  // name this browser remembers, on the sheet before saving and in the
+  // project when saved. A viewer never sees it; without one nothing is filled.
+  {
+    const editor = await open({ owner: true });
+    await editor.locator('#meta-author').fill('');
+    assert(await saveToProject(editor));
+    assert.equal(stored().project.meta.author, '', 'nothing remembered, nothing filled');
+    await editor.context().close();
+
+    const sheetText = (page) => page.locator('#layer-titleblock').evaluate((n) => [...n.querySelectorAll('[data-lettering]')].map((t) => t.getAttribute('aria-label')).join('|'));
+    const viewer = await open({ author: 'C. Remembered' });
+    assert.equal(await viewer.locator('#meta-author').evaluate((n) => n.placeholder), '');
+    assert.doesNotMatch(await sheetText(viewer), /C\. Remembered/i, 'a viewer\'s sheet never carries a remembered name');
+    await viewer.context().close();
+
+    const owner = await open({ owner: true, author: 'C. Remembered' });
+    assert.equal(await owner.locator('#meta-author').inputValue(), '');
+    assert.equal(await owner.locator('#meta-author').evaluate((n) => n.placeholder), 'C. Remembered');
+    assert.match(await sheetText(owner), /C\. Remembered/i, 'the owner\'s sheet carries it before saving');
+    await owner.locator('#meta-drawing-number').fill('DWG-0043');
+    assert(await saveToProject(owner));
+    assert.equal(puts.at(-1).meta.author, 'C. Remembered', 'Save to project writes the remembered name');
+    assert.equal(stored().project.meta.author, 'C. Remembered');
+    assert.equal(await owner.locator('#meta-author').inputValue(), 'C. Remembered');
+    assert.equal(await owner.locator('#live-save').isDisabled(), true, 'the saved name is not a further change');
+    // Every save with a name remembers it.
+    await owner.locator('#meta-author').fill('D. Owner');
+    assert(await saveToProject(owner));
+    assert.equal(await owner.evaluate(() => localStorage.getItem('tsg-sightline/author')), 'D. Owner');
+    await owner.context().close();
+    const reloaded = await open({ owner: true });
+    assert.equal(await reloaded.locator('#meta-author').inputValue(), 'D. Owner');
+    await reloaded.context().close();
+  }
+
   assert.deepEqual(errors, []);
-  console.log('Live save: every title and sheet field round-trips and the public view keeps its privacy rules');
+  console.log('Live save: every title and sheet field round-trips, the public view keeps its privacy rules, the remembered author is written');
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));
