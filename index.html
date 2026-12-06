@@ -6323,8 +6323,11 @@
   // Clearing the crop of a raster that has a frame of its own is recorded
   // as an explicit "no crop": without it the frame would be found and
   // applied again the next time the project is opened.
+  // A read-only viewer's button is locked; the handler refuses as well, so
+  // no other route to it can change the viewer's copy of the crop.
   el('action-clear-crop').addEventListener('click', () => {
     if (cropEdit) endCropMode();
+    if (isPublicViewer()) { render(); return; }
     if (rasterFrame()) setCrop(null);
     else forgetCrop();
     render();
