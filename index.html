@@ -7486,9 +7486,17 @@
     el('restore-bar').hidden = true;
   });
 
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('beforeunload', event => {
     window.clearTimeout(autosaveTimer);
     writeAutosave();
+    // A live project keeps no local draft, so an edit not yet saved to the
+    // project exists only in this tab. Ask before the tab goes, as for any
+    // unsaved document; the browser supplies its own wording.
+    const l = state.live;
+    if (l && l.role === 'editor' && (l.saveQueued || l.status === 'saving' || isDirty(l))) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
   });
 
   /* Share link --------------------------------------------------------------
