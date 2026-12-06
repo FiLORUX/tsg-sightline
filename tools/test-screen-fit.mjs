@@ -201,6 +201,8 @@ try {
     })));
     const inside = (r, p) => r.x >= p.x - 0.5 && r.y >= p.y - 0.5 && r.x + r.w <= p.x + p.w + 0.5 && r.y + r.h <= p.y + p.h + 0.5;
     for (const sel of ['#mode-bar', '#hint', '#restore-bar']) assert.ok(inside(bars[sel], bars['#plan']), `${at}: ${sel} within the plan (${JSON.stringify(bars[sel])} in ${JSON.stringify(bars['#plan'])})`);
+    // The footer never squeezes the notice into a narrow column.
+    if (!touch) assert.ok(bars['#placement-notice'].w >= 400, `${at}: the notice is at least 400 px wide (${bars['#placement-notice'].w})`);
     if (viewport.width > 900) {
       await page.locator('#action-previs').click();
       await page.waitForTimeout(300);
