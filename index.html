@@ -1926,7 +1926,10 @@
         // the first sheet laid out with it is already the cropped one.
         entry.frame = detectRasterFrame(href, image);
         if (state.background?.href === href) {
-          if (entry.frame && !(state.underlay && 'crop' in state.underlay)) render();
+          // The detected crop moves the sheet on the paper as well as
+          // resizing it, and a refit after a render follows a change of size
+          // only, so a view that still holds a fit is fitted again here.
+          if (entry.frame && !(state.underlay && 'crop' in state.underlay)) { render(); if (viewFitted) fitToContent(); }
           else updatePaper();
         }
         resolve();

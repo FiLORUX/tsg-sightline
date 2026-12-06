@@ -244,6 +244,13 @@ try {
     assert.equal(await viewer.locator('#action-crop-plan').isDisabled(), true, 'a viewer cannot adjust it');
     assert.equal(await viewer.locator('#action-clear-crop').isDisabled(), true, 'a viewer cannot clear it');
     assert.equal('underlay' in stored().project, false, 'the publication holds no crop until the owner saves');
+    // The default view is fitted to the sheet laid out round the detected
+    // crop, not left where the uncropped sheet stood.
+    const fit = await viewer.evaluate(() => {
+      const p = document.getElementById('plan').getBoundingClientRect(), s = document.getElementById('sheet-rect').getBoundingClientRect();
+      return { l: s.left - p.left, r: p.right - s.right, t: s.top - p.top, b: p.bottom - s.bottom };
+    });
+    assert.ok(Math.abs(fit.l - fit.r) <= 1 && Math.abs(fit.t - fit.b) <= 1 && Math.min(fit.l, fit.r, fit.t, fit.b) >= 23, 'a viewer\'s default view is centred on the cropped sheet: ' + JSON.stringify(fit));
     await viewer.context().close();
 
     const owner = await open({ live: true, owner: true });
