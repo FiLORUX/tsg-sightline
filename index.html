@@ -2156,24 +2156,47 @@
     if (alignment) renderAlignPoints();
   }
 
-  let lastPlanSize=null;
+  // The default view: the sheet, or in Plan only the drawing's view
+  // boundary, as large as the plan's own rectangle allows with an even
+  // FIT_MARGIN all round. The editor's chrome stands in rows outside that
+  // rectangle, so nothing has to be kept free inside it. A fit holds until
+  // the user zooms or pans: while it holds, a new window size, Plan only, a
+  // change of paper or scale, a live update or anything else that moves the
+  // sheet fits again, so the default view never goes stale.
+  const FIT_MARGIN = 24;
+  let lastPlanSize=null, viewFitted=false, fittedTarget=null;
+  const planOnly=()=>document.querySelector('.workspace').classList.contains('is-plan-only');
+  function fitTarget(){
+    const layout=sheetLayout(),b=layout.boundary;
+    if(planOnly()&&b.w>0&&b.h>0)return {x:(b.x-layout.dx)/layout.s,y:(b.y-layout.dy)/layout.s,w:b.w/layout.s,h:b.h/layout.s};
+    return paperInWorld(layout);
+  }
   function fitToContent() {
     const rect=svg.getBoundingClientRect();
     if(rect.width<=0||rect.height<=0)return;
-    const margin=Math.min(48,Math.max(12,Math.min(rect.width,rect.height)*.045));
-    const usableH=Math.max(1,rect.height-52);
-    const frame=paperInWorld(sheetLayout());
+    const frame=fitTarget();
     state.view.k=clamp(Math.min(
-      Math.max(1,rect.width-margin*2)/frame.w,
-      Math.max(1,usableH-margin*2)/frame.h
+      Math.max(1,rect.width-FIT_MARGIN*2)/frame.w,
+      Math.max(1,rect.height-FIT_MARGIN*2)/frame.h
     ),.02,40);
     state.view.x=(rect.width-frame.w*state.view.k)/2-frame.x*state.view.k;
-    state.view.y=(usableH-frame.h*state.view.k)/2-frame.y*state.view.k;
+    state.view.y=(rect.height-frame.h*state.view.k)/2-frame.y*state.view.k;
     lastPlanSize={width:rect.width,height:rect.height};
+    viewFitted=true;fittedTarget=frame;
     applyView();renderHandles();renderCalibration();
+  }
+  // After a render: fit again if the view still holds a fit and what it
+  // fitted has changed size (another paper, scale or layout). A badge that
+  // only nudges the sheet sideways leaves the view alone, and nothing
+  // refits under a drag or a gesture, so the plan never moves under the hand.
+  function refitIfMoved(){
+    if(!viewFitted||!fittedTarget||drag.kind||touches.size)return;
+    const t=fitTarget();
+    if(Math.abs(t.w/fittedTarget.w-1)>.005||Math.abs(t.h/fittedTarget.h-1)>.005)fitToContent();
   }
   function zoomAt(local,factor){
     if(!Number.isFinite(factor)||factor<=0)return;
+    viewFitted=false;
     const world=localToWorld(local),k=clamp(state.view.k*factor,.02,40);
     state.view.k=k;state.view.x=local.x-world.x*k;state.view.y=local.y-world.y*k;
     applyView();renderHandles();renderCalibration();
@@ -2181,6 +2204,7 @@
   function centreZoom(factor){const r=svg.getBoundingClientRect();zoomAt({x:r.width/2,y:r.height/2},factor)}
   function resizePlan(){
     const r=svg.getBoundingClientRect();if(!r.width||!r.height)return;
+    if(viewFitted){fitToContent();return}
     if(lastPlanSize){state.view.x+=(r.width-lastPlanSize.width)/2;state.view.y+=(r.height-lastPlanSize.height)/2}
     lastPlanSize={width:r.width,height:r.height};applyView();renderHandles();renderCalibration();
   }
@@ -4443,6 +4467,7 @@
     queuePrevis();
     applyViewerControls();scheduleLiveStatus();
     scheduleAutosave();
+    refitIfMoved();
   }
 
   /* Position lifecycle --------------------------------------------------- */
@@ -4740,7 +4765,7 @@
     if(q&&pinch){
       const k=clamp(pinch.k*q.distance/pinch.distance,.02,40);
       state.view.k=k;state.view.x=q.mid.x-pinch.anchor.x*k;state.view.y=q.mid.y-pinch.anchor.y*k;
-      applyView();renderHandles();renderCalibration();
+      viewFitted=false;applyView();renderHandles();renderCalibration();
     }
     swallowTouch(event);
   },{capture:true,passive:false});
@@ -4827,6 +4852,7 @@
       if (drag.moved > CLICK_TOLERANCE) svg.classList.add('is-panning');
       state.view.x = drag.origin.view.x + (local.x - drag.origin.local.x);
       state.view.y = drag.origin.view.y + (local.y - drag.origin.local.y);
+      if (drag.moved > CLICK_TOLERANCE) viewFitted = false;
       applyView();
       return;
     }
@@ -4980,6 +5006,7 @@
     state.selectedId = camera.id;
     state.view.x = rect.width / 2 - camera.x * state.view.k;
     state.view.y = rect.height / 2 - camera.y * state.view.k;
+    viewFitted = false;
     applyView();
     render();
   }
@@ -5112,6 +5139,9 @@
   el('action-plan-only').addEventListener('click',()=>{
     const btn=el('action-plan-only'),on=document.querySelector('.workspace').classList.toggle('is-plan-only');
     btn.setAttribute('aria-pressed',String(on));btn.textContent=on?'Show tools':'Plan only';btn.title=on?'Restore editing panel':'Expand plan and hide editing panel';
+    // A held fit follows the toggle: the sheet with the panel, the drawing
+    // in Plan only. The new size reaches the plan before the observer fires.
+    if(viewFitted)fitToContent();
     if(typeof ResizeObserver!=='function')resizePlan();
   });
 
@@ -5339,6 +5369,9 @@
   el('sheet-paper').addEventListener('change', (e) => {
     state.sheet.paper = e.target.value;
     render();
+    // Another paper moves the sheet even where its size in drawing units
+    // stays the same (A3 at 1:1000 and A1 at 1:500), so a held fit follows.
+    if (viewFitted) fitToContent();
   });
 
   // A ratio saved by an earlier version outside the ISO 5455 list stays in the
@@ -5364,6 +5397,7 @@
     state.sheet.ratio = e.target.value;
     syncRatioSelect();
     render();
+    if (viewFitted) fitToContent();
   });
 
   /* Production logo ------------------------------------------------------ */
@@ -7407,7 +7441,7 @@
     if(state.live!==l)throw Error('Project changed');
     if(!initial&&(drag.kind||touches.size)){l.status='ready';l.needsRefresh=true;return}
     if(!initial&&isDirty(l)&&!l.forceLatest){l.status='conflict';l.pending=true;updateLiveStatus();return}
-    const view={...state.view},selectedId=state.selectedId;
+    const view={...state.view},fitted=viewFitted,selectedId=state.selectedId;
     const sameFrame=!initial&&state.content.width===p.content.width&&state.content.height===p.content.height&&state.pxPerMetre===p.pxPerMetre;
     const retainedModel=sameFrame&&oldGeom?.name===newGeom?.name&&l.loadedGeometry===newGeom?.name&&JSON.stringify(l.registrationSource)===JSON.stringify(p.previs?.registration||null)?{model:previs.model,name:previs.name,registration:{...previs.registration}}:null;
     const project={...p,background:bg};
@@ -7418,7 +7452,7 @@
     l.role=ownerSession?'editor':'viewer';l.checked=Date.now();l.pending=false;l.forceLatest=false;l.status='ready';
     l.background=state.background;l.vector=state.vector;l.logo=state.logo;l.registrationSource=p.previs?.registration||null;l.frame=frameSignature();l.baseline=editSignature();
     if(owner)l.ownerVersion=etag;
-    if(sameFrame){state.view=view;if(state.cameras.some(c=>c.id===selectedId))state.selectedId=selectedId;applyView();render()}
+    if(sameFrame){if(!fitted){state.view=view;viewFitted=false}if(state.cameras.some(c=>c.id===selectedId))state.selectedId=selectedId;applyView();render()}
     if(retainedModel){previs.model=retainedModel.model;previs.name=retainedModel.name;previs.scope=safeGeometryScope(newGeom?.scope,newGeom?.limitations);previs.limitations=safeGeometryLimitations(newGeom?.limitations);previs.registration=retainedModel.registration;invalidatePoint();queuePrevis()}
     else{l.loadedGeometry=null;if(!el('previs-pane').hidden)void ensureLiveGeometry()}
     state.sharedContext=null;updateContextBanner();updateLiveStatus();

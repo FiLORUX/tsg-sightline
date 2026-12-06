@@ -1,8 +1,10 @@
 // The editor on screen, in live mode against the real Worker: the tools,
 // the shared project's status, the planning notice and the navigation stand
-// outside the plan at every window size, in the owner's editor and in the
-// public view, with the panel and in Plan only, so they never cover the
-// sheet or the drawing. All projects are synthetic.
+// outside the plan at every window size, the default view fits the sheet
+// (or, in Plan only, the drawing) with an even margin, and the fit follows
+// the window, Plan only and the paper until the user zooms. The project has
+// the proportions of a stadium plan scanned with wide white margins (2400 by
+// 1600 px at 16.71 px/m, 143.6 by 95.7 m). All projects are synthetic.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -96,6 +98,7 @@ const url = `${local}/sightline/#project=${id}`;
 const browser = await chromium.launch();
 const errors = [];
 const NOTICE = 'Camera positions and pose are planning inputs. Confirm against the production drawing and on site; verified scale does not verify placement.';
+const MARGIN = 24;
 
 async function open(viewport, { owner = false, touch = false } = {}) {
   const context = await browser.newContext({ viewport, isMobile: touch, hasTouch: touch });
@@ -144,6 +147,16 @@ function chromeClear(s, at) {
   }
   assert.equal(s.notice, NOTICE, `${at}: the planning notice keeps its wording`);
 }
+// A fit: the target inside the plan with at least the margin all round,
+// centred both ways, and the margin met exactly on the binding axis.
+function fitted(target, plan, at) {
+  const l = target.x - plan.x, r = plan.x + plan.w - target.x - target.w, t = target.y - plan.y, b = plan.y + plan.h - target.y - target.h;
+  const d = `l ${l.toFixed(1)} r ${r.toFixed(1)} t ${t.toFixed(1)} b ${b.toFixed(1)}`;
+  assert.ok(Math.min(l, r, t, b) >= MARGIN - 0.6, `${at}: margin of at least ${MARGIN} px (${d})`);
+  assert.ok(Math.abs(l - r) <= 1 && Math.abs(t - b) <= 1, `${at}: centred (${d})`);
+  assert.ok(Math.abs(Math.min(l, r, t, b) - MARGIN) <= 0.6, `${at}: fills the plan to the margin (${d})`);
+}
+
 try {
   const VIEWPORTS = [
     [{ width: 1440, height: 900 }], [{ width: 1512, height: 860 }], [{ width: 1728, height: 1000 }],
@@ -155,15 +168,48 @@ try {
     const page = await open(viewport, { owner, touch });
     let s = await screen(page);
     chromeClear(s, at);
+    fitted(s.sheet, s.plan, `${at} sheet`);
+    // Plan only fits the drawing, and the sheet again when the panel returns.
     await page.locator('#action-plan-only').click();
     await page.waitForTimeout(300);
     s = await screen(page);
     chromeClear(s, at + ' Plan only');
+    fitted(s.view, s.plan, `${at} Plan only, the drawing`);
+    await page.locator('#action-plan-only').click();
+    await page.waitForTimeout(300);
+    s = await screen(page);
+    fitted(s.sheet, s.plan, `${at} panel back`);
     await page.context().close();
   }
 
+  // The fit follows the window and the paper until the user zooms; then the
+  // user's view stays as it was.
+  const page = await open({ width: 1440, height: 900 }, { owner: true });
+  await page.setViewportSize({ width: 1700, height: 1000 });
+  await page.waitForTimeout(300);
+  let s = await screen(page);
+  fitted(s.sheet, s.plan, 'after a resize');
+  await page.locator('#sheet-paper').selectOption('A3');
+  await page.waitForTimeout(200);
+  s = await screen(page);
+  fitted(s.sheet, s.plan, 'after a paper change');
+  await page.locator('#sheet-paper').selectOption('A1');
+  await page.waitForTimeout(200);
+  await page.locator('#action-zoom-in').click();
+  const zoomed = (await screen(page)).k;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+  s = await screen(page);
+  assert.ok(Math.abs(s.k - zoomed) < 1e-9, 'a zoomed view keeps its zoom through a resize');
+  await page.locator('#sheet-paper').selectOption('A2');
+  await page.waitForTimeout(200);
+  assert.ok(Math.abs((await screen(page)).k - zoomed) < 1e-9, 'a zoomed view keeps its zoom through a paper change');
+  await page.locator('#action-fit').click();
+  fitted((await screen(page)).sheet, (await screen(page)).plan, 'Fit after zooming');
+  await page.context().close();
+
   assert.deepEqual(errors, []);
-  console.log('Screen chrome: tools, status, notice and navigation outside the plan at eight window sizes, owner and public, with the panel and in Plan only passed');
+  console.log('Screen fit: chrome outside the plan at eight window sizes, owner and public; an even 24 px fit of the sheet and, in Plan only, of the drawing; the fit follows window, panel and paper until a zoom passed');
 } finally {
   await browser.close();
   server.close();
