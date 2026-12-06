@@ -75,6 +75,11 @@ const dxfPoint = (vector, [X, Y]) => ({
   y: (vector.bounds.maxY - Y * 1000 + vector.margin) * vector.pxPerUnit
 });
 const near = (a, b, t, message) => assert.ok(Math.abs(a - b) <= t, `${message}: ${a} vs ${b}`);
+// Angles from two picked points, in degrees. The points reach the editor as
+// pointer positions the browser carries in single precision, so a turn comes
+// back within some millionths of a degree, by an amount that depends on
+// where the view stands on the screen.
+const ANGLE = 1e-5;
 
 try {
   // -------------------------------------------------------------------------
@@ -167,7 +172,7 @@ try {
     for (const truth of TRUE_POSITIONS) {
       const c = aligned.cameras.find((x) => x.id === truth.id), want = metresOf(dxfPoint(v, truth.at)), got = metresOf(c);
       near(Math.hypot(got[0] - want[0], got[1] - want[1]), 0, 0.01, `position ${truth.number} lands within 0.01 m`);
-      near(((c.heading - truth.facing + 540) % 360) - 180, 0, 1e-6, `position ${truth.number} faces as it truly does`);
+      near(((c.heading - truth.facing + 540) % 360) - 180, 0, ANGLE, `position ${truth.number} faces as it truly does`);
       assert.equal(c.path.length, truth.path.length);
       c.path.forEach((q, i) => { const w = metresOf(dxfPoint(v, truth.path[i])), g = metresOf(q); near(Math.hypot(g[0] - w[0], g[1] - w[1]), 0, 0.01, `path point ${i} of ${truth.number}`); });
       for (const key of ['throwMetres', 'height', 'headPan', 'wide', 'tele']) assert.equal(c[key], JSON.parse(source).cameras.find((x) => x.id === truth.id)[key], key + ' unchanged');
@@ -178,7 +183,7 @@ try {
     near(Math.hypot(aligned.previs.target[0] - target[0], aligned.previs.target[1] - target[1]), 0, 0.01, 'previs target follows');
     near(aligned.previs.target[2], 1.5, 0, 'previs target height unchanged');
     near(Math.hypot(aligned.previs.registration.x - reg[0], aligned.previs.registration.y - reg[1]), 0, 0.01, 'model registration point follows');
-    near(aligned.previs.registration.rotation, REGISTRATION.rotation + SCAN.theta, 1e-6, 'model registration turns with the drawing');
+    near(aligned.previs.registration.rotation, REGISTRATION.rotation + SCAN.theta, ANGLE, 'model registration turns with the drawing');
     assert.deepEqual({ ...aligned.meta }, JSON.parse(source).meta, 'the title block is untouched');
     await page.context().close();
   }

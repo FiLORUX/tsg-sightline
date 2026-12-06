@@ -85,8 +85,18 @@
   .workspace.is-plan-only { grid-template-columns:minmax(0,1fr); }
   .workspace.is-plan-only .panel { display:none; }
 
-  .plan-area { position:relative; overflow:hidden; min-width:0; min-height:0; background:#0f1317; }
-  .zoom-controls { position:absolute; right:14px; bottom:12px; display:flex; gap:5px; padding:4px; border:1px solid var(--line); border-radius:7px; background:#151a1ff2; z-index:2; }
+  /* The plan area is three rows: a header with the tools and the shared
+     project's status, the plan, and a footer with the planning notice, the
+     scale and the navigation. Nothing of the editor's own chrome stands on
+     the plan, so the sheet is never covered wherever a fit places it; only
+     transient bars (mode, hint, calibration, banners) float over it. */
+  .plan-area { position:relative; overflow:hidden; min-width:0; min-height:0; background:#0f1317;
+    display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto minmax(0,1fr) auto; }
+  .plan-header { grid-row:1; grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px;
+    padding:6px 10px; background:var(--chrome); border-bottom:1px solid var(--line); }
+  .plan-controls { grid-row:3; grid-column:2; display:flex; align-items:center; justify-content:flex-end; gap:14px;
+    padding:6px 10px 6px 0; background:var(--chrome); border-top:1px solid var(--line); }
+  .zoom-controls { display:flex; gap:5px; padding:4px; border:1px solid var(--line); border-radius:7px; background:#151a1f; }
   .zoom-controls button { min-width:42px; min-height:42px; padding:6px 10px; font-size:13px; font-weight:600; touch-action:manipulation; }
   .zoom-controls button.zoom-step { font-size:23px; line-height:1; }
   #action-plan-only[aria-pressed=true] { background:#dce6ee; color:#17232b; }
@@ -105,28 +115,25 @@
   .public-viewer #layer-handles {display:none}
   .public-viewer #camera-editor input,.public-viewer #camera-editor select {opacity:.85}
   #live-status[hidden] { display:none!important; }
-  #live-status { position:absolute; z-index:2; top:66px; right:12px; display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 9px; border:1px solid #45545d; border-radius:6px; background:#17232bf2; font-size:11px; color:#dce7ed; max-width:calc(100% - 24px); }
+  #live-status { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 9px; border:1px solid #45545d; border-radius:6px; background:#17232bf2; font-size:11px; color:#dce7ed; max-width:calc(100% - 24px); }
   #live-status[data-state="ready"] #live-indicator { color:#9fd4bd; }
   #live-status[data-state="conflict"] #live-indicator,#live-status[data-state="offline"] #live-indicator { color:#efd19b; }
   #live-status button { min-height:32px; padding:4px 8px; font-size:11px; touch-action:manipulation; }
   #live-status button[hidden] { display:none!important; }
   .plan-area[data-context-blocked="true"] #viewport { visibility:hidden; }
   .plan-area[data-context-blocked="true"] #plan { pointer-events:none; }
-  @media(max-width:900px){ .plan-area { grid-template-rows:auto auto auto minmax(0,1fr)!important; } #plan {grid-row:4!important;} #live-status {position:relative;inset:auto;grid-row:3;grid-column:1;max-width:none;border-width:0 0 1px;border-radius:0;padding:4px 8px;} }
   #context-detail-toggle { display:none; }
 
-  #placement-notice { position:absolute; bottom:70px; right:12px; max-width:min(430px,65%); padding:6px 9px; border:1px solid #806d4a; border-radius:5px; background:#292315f2; color:#f1dcad; font-size:11px; line-height:1.35; pointer-events:none; }
-  @media(max-width:900px){ .plan-area {grid-template-rows:auto auto auto auto minmax(0,1fr)!important;} #plan {grid-row:5!important;} #placement-notice {position:relative;grid-row:4;grid-column:1;inset:auto;max-width:none;border-radius:0;border-width:0 0 1px;padding:4px 8px;font-size:10px;} }
-  #plan { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  /* The notice opens the footer, level with the scale and the navigation,
+     so it reads as the plan's standing caveat rather than a passing toast. */
+  #placement-notice { grid-row:3; grid-column:1; align-self:stretch; display:flex; align-items:center; min-width:0;
+    padding:6px 12px 6px 10px; background:var(--chrome); border-top:1px solid var(--line); color:#f1dcad; font-size:11px; line-height:1.35; pointer-events:none; }
+  #placement-notice::before { content:""; flex:0 0 3px; align-self:stretch; margin-right:9px; border-radius:2px; background:#806d4a; }
+  #plan { grid-row:2; grid-column:1 / -1; min-height:0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
   #plan.is-panning { cursor: grabbing; }
   #plan.mode-place, #plan.mode-calibrate, #plan.mode-path { cursor: crosshair; }
 
-  .toolbar {
-    position: absolute; top: 16px; left: 16px;
-    display: flex; gap: 6px; padding: 6px;
-    background: rgba(21, 26, 31, 0.92);
-    border: 1px solid var(--line); border-radius: 8px;
-  }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
 
   .hint {
     position: absolute; top: 16px; left: 50%; transform: translateX(-50%);
@@ -166,8 +173,10 @@
     font-size: 11px; color: var(--ink-dim); line-height: 1.5;
   }
 
+  /* A fixed width, so the footer does not shift as the rule's length
+     follows the zoom. */
   .scale-bar {
-    position: absolute; left: 16px; bottom: 16px;
+    width: 150px;
     font-family: var(--font-data); font-size: 11px;
     color: var(--ink-dim); letter-spacing: 0.04em; user-select: none;
   }
@@ -284,7 +293,7 @@
   .layer-list .check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .restore-bar {
-    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+    position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 10px; max-width: 540px;
     padding: 9px 10px 9px 14px; background: var(--surface-high); color: var(--ink);
     border: 1px solid var(--accent); border-radius: 8px; font-size: 12.5px; line-height: 1.4;
@@ -302,9 +311,8 @@
   #plan[data-align="new"] #layer-cones, #plan[data-align="new"] #layer-envelopes,
   #plan[data-align="new"] #layer-symbols, #plan[data-align="new"] #layer-badges { opacity: 0.25; }
   #plan[data-align="old"], #plan[data-align="new"] { cursor: crosshair; }
-  /* The placement notice sits where the alignment bar stands; it would
-     show through as a torn strip beside the bar, so it steps aside until
-     the bar closes. */
+  /* While points are picked the alignment bar is the one instruction on
+     screen: the placement notice steps aside until the bar closes. */
   .plan-area:has(#align-bar:not([hidden])) #placement-notice { visibility: hidden; }
 
   #file-plan, #file-project, #file-logo { display: none; }
@@ -314,12 +322,17 @@
     .workspace { height:100vh; height:100dvh; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,62%) minmax(0,1fr); }
     .workspace.is-plan-only { grid-template-rows:minmax(0,1fr); }
     .panel { min-height:0; border-left:none; border-top:1px solid var(--line); overscroll-behavior:contain; }
-    .plan-area { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr); }
-    #plan { grid-row:3; grid-column:1; min-height:0; height:100%; }
-    .toolbar { position:relative; inset:auto; grid-row:1; grid-column:1; border-radius:0; border-width:0 0 1px; padding:6px 8px; gap:4px; flex-wrap:wrap; align-content:center; }
+    /* Narrow: the tools, any banner, the status and the notice stand in
+       rows above the plan, and the scale and the navigation in one below. */
+    .plan-area { grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto auto auto minmax(0,1fr) auto; }
+    .plan-header { display:contents; }
+    #plan { grid-row:5; grid-column:1; height:100%; }
+    .toolbar { grid-row:1; grid-column:1; background:var(--chrome); border-bottom:1px solid var(--line); padding:6px 8px; gap:4px; align-content:center; }
     .toolbar button { flex:1 0 auto; min-height:38px; padding:6px 7px; font-size:12px; touch-action:manipulation; }
-    .zoom-controls { right:8px; bottom:8px; }
-    .scale-bar { left:8px; bottom:10px; }
+    #live-status { grid-row:3; grid-column:1; max-width:none; border-width:0 0 1px; border-radius:0; padding:4px 8px; }
+    #placement-notice { grid-row:4; grid-column:1; display:block; background:#292315f2; border-top:0; border-bottom:1px solid #806d4a; padding:4px 8px; font-size:10px; }
+    #placement-notice::before { display:none; }
+    .plan-controls { grid-row:6; grid-column:1; justify-content:space-between; padding:4px 8px; }
     .zoom-controls button { min-height:44px; min-width:44px; }
     .mode-bar { top:auto; bottom:64px; left:8px; right:8px; max-width:none; }
     .calibration-entry { top:auto; bottom:108px; left:8px; max-width:calc(100% - 16px); }
@@ -416,12 +429,18 @@
       </g>
     </svg>
 
-    <div class="toolbar">
-      <button id="mode-select" class="is-active" title="Select and move (Esc)">Select</button>
-      <button id="mode-calibrate" title="Set drawing scale from a known distance">Set scale</button>
-      <button id="mode-measure" title="Measure and dimension on the plan">Measure</button>
-      <button id="action-fit" title="Fit plan to view">Fit</button>
-      <button id="action-previs" aria-pressed="false">3D previs</button>
+    <div class="plan-header">
+      <div class="toolbar">
+        <button id="mode-select" class="is-active" title="Select and move (Esc)">Select</button>
+        <button id="mode-calibrate" title="Set drawing scale from a known distance">Set scale</button>
+        <button id="mode-measure" title="Measure and dimension on the plan">Measure</button>
+        <button id="action-fit" title="Fit plan to view">Fit</button>
+        <button id="action-previs" aria-pressed="false">3D previs</button>
+      </div>
+      <div id="live-status" hidden aria-label="Shared project status">
+        <span id="live-indicator" role="status" aria-live="polite"></span>
+        <button id="live-save" hidden>Save</button><button id="live-owner" hidden>Editor sign-in</button><button id="live-fork" hidden>Make local copy</button><button id="live-latest" hidden>Load latest</button><button id="live-copy" hidden>Export draft</button><button id="live-retry" hidden>Retry</button>
+      </div>
     </div>
 
     <div class="hint" id="hint"></div>
@@ -430,11 +449,6 @@
       <button id="context-detail-toggle" aria-expanded="false" aria-controls="context-message">Details</button>
       <div class="context-actions"><a id="context-authorise" target="_blank" rel="noopener noreferrer" hidden>Sign in</a><button id="context-open" title="Open complete local project">Open file</button><button id="context-retry" hidden>Retry</button></div>
     </section>
-    <div id="live-status" hidden aria-label="Shared project status">
-      <span id="live-indicator" role="status" aria-live="polite"></span>
-      <button id="live-save" hidden>Save</button><button id="live-owner" hidden>Editor sign-in</button><button id="live-fork" hidden>Make local copy</button><button id="live-latest" hidden>Load latest</button><button id="live-copy" hidden>Export draft</button><button id="live-retry" hidden>Retry</button>
-    </div>
-    <div id="placement-notice">Camera positions and pose are planning inputs. Confirm against the production drawing and on site; verified scale does not verify placement.</div>
     <section id="previs-pane" hidden aria-label="Camera previsualisation">
       <div class="previs-top"><strong>CAMERA PREVIS</strong><span id="previs-status">Concept only</span><button id="previs-expand" type="button" aria-pressed="false">Expand</button><button id="previs-close" aria-label="Close 3D preview">Close</button></div>
       <canvas id="previs-canvas" tabindex="0" aria-label="Three-dimensional preview. Drag to orbit, shift-drag to pan, scroll to zoom. Click near a camera marker to select it. Arrow keys orbit; plus and minus zoom."></canvas>
@@ -491,14 +505,17 @@
       <p id="calibration-note"></p>
     </div>
 
-    <div class="zoom-controls" role="group" aria-label="Plan navigation">
-      <button id="action-zoom-out" class="zoom-step" title="Zoom out" aria-label="Zoom out">−</button>
-      <button id="action-zoom-in" class="zoom-step" title="Zoom in" aria-label="Zoom in">+</button>
-      <button id="action-plan-only" aria-pressed="false" title="Expand plan and hide editing panel">Plan only</button>
-    </div>
-    <div class="scale-bar">
-      <div class="rule" id="scale-rule"></div>
-      <span id="scale-label">20 m</span>
+    <div id="placement-notice">Camera positions and pose are planning inputs. Confirm against the production drawing and on site; verified scale does not verify placement.</div>
+    <div class="plan-controls">
+      <div class="scale-bar">
+        <div class="rule" id="scale-rule"></div>
+        <span id="scale-label">20 m</span>
+      </div>
+      <div class="zoom-controls" role="group" aria-label="Plan navigation">
+        <button id="action-zoom-out" class="zoom-step" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="action-zoom-in" class="zoom-step" title="Zoom in" aria-label="Zoom in">+</button>
+        <button id="action-plan-only" aria-pressed="false" title="Expand plan and hide editing panel">Plan only</button>
+      </div>
     </div>
 
     <div class="restore-bar" id="restore-bar" hidden>
