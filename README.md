@@ -41,8 +41,9 @@ before anyone unloads a truck.
   block stay off the sheet; the project file keeps the whole drawing, and exports
   and the public view carry only the cropped part. A raster opened without a
   crop is examined once for a closed frame of long dark lines round most of
-  the sheet; the innermost such rectangle, the supplier's drawing viewport, is
-  applied as a detected crop until the operator adjusts it, saves it or
+  the sheet; the innermost such rectangle with clear margin beyond three of
+  its sides, the supplier's drawing viewport, is applied as a detected crop
+  (an outline inside the plan, with linework beyond it, never is) until the operator adjusts it, saves it or
   clears it, and a cleared choice is saved as an explicit `"crop": null`. The
   public view shows a detected crop only once the owner has saved it. The view is bounded by a
   0.25 mm line on its edge, or on the cut where a fixed scale overflows the
