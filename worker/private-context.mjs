@@ -79,9 +79,38 @@ function safeValue(v,depth=0){
   if(Array.isArray(v))return v.length<=10000&&v.every(x=>safeValue(x,depth+1));
   return plain(v)&&Object.keys(v).length<=160&&Object.entries(v).every(([k,x])=>/^[A-Za-z0-9_.-]{1,80}$/.test(k)&&!['__proto__','constructor','prototype'].includes(k)&&safeValue(x,depth+1));
 }
+// The title block and the base drawing's underlay as the owner edits them.
+// Lengths are limits, not truncations: a value that does not fit is refused,
+// so nothing the owner typed is ever cut short in silence. The public keys
+// are published with the plot; the client, the sheet notes, the drawing
+// number and the base drawing reference are the owner's alone and are kept
+// beside the publication in ownerFields, which no public projection carries.
+export const LIVE_META=Object.freeze({production:256,venue:256,date:32,revision:256,author:256});
+export const OWNER_FIELDS=Object.freeze({client:256,notes:4096,drawingNumber:256,reference:256});
+const text=(v,max)=>typeof v==='string'&&v.length<=max;
+const cropOf=c=>plain(c)&&Object.keys(c).length===4&&['x','y','width','height'].every(n=>Number.isSafeInteger(c[n])&&c[n]>=0&&c[n]<=100000)&&c.width>0&&c.height>0;
+function titleEdit(current,edit){
+  const {meta,underlay}=edit;
+  if(meta!==undefined&&(!plain(meta)||!Object.keys(meta).every(k=>k in LIVE_META||k in OWNER_FIELDS&&k!=='reference')||!Object.keys(LIVE_META).every(k=>text(meta[k],LIVE_META[k]))||!['client','notes','drawingNumber'].every(k=>meta[k]===undefined||text(meta[k],OWNER_FIELDS[k]))))throw Error('Invalid title block');
+  if(underlay!==undefined&&(!plain(underlay)||!Object.keys(underlay).every(k=>k==='crop'||k==='reference')||underlay.crop!==undefined&&!cropOf(underlay.crop)||underlay.reference!==undefined&&!text(underlay.reference,OWNER_FIELDS.reference)))throw Error('Invalid underlay');
+  const project={...current.project};
+  if(meta)project.meta={...project.meta,...Object.fromEntries(Object.keys(LIVE_META).map(k=>[k,meta[k]]))};
+  if(underlay){
+    // Only the crop belongs to the drawing; anything else an older record
+    // kept under its underlay is left as it was.
+    const {crop,reference,...rest}=plain(project.underlay)?project.underlay:{};
+    const next={...rest,...(underlay.crop?{crop:{x:underlay.crop.x,y:underlay.crop.y,width:underlay.crop.width,height:underlay.crop.height}}:{})};
+    if(Object.keys(next).length)project.underlay=next;else delete project.underlay;
+  }
+  // An edit without a title block or an underlay (a client from before
+  // either travelled) leaves the owner's fields exactly as they were.
+  const before=plain(current.ownerFields)?current.ownerFields:{},source={...before,...(meta?{client:meta.client,notes:meta.notes,drawingNumber:meta.drawingNumber}:{}),...(underlay?{reference:underlay.reference}:{})};
+  const ownerFields=Object.fromEntries(Object.keys(OWNER_FIELDS).filter(k=>typeof source[k]==='string'&&source[k]!=='').map(k=>[k,source[k]]));
+  return {project,ownerFields};
+}
 export function applyLiveEdit(current,edit,now){
   if(current?.format!=='sightline-live/1'||!Number.isSafeInteger(current.sequence)||current.sequence<1||!plain(current.project)||!plain(edit)||!safeValue(edit))throw Error('Invalid edit');
-  const keys=['cameras','dimensions','nextNumber','sheet'];
+  const keys=['cameras','dimensions','nextNumber','sheet','meta','underlay'];
   if(Object.keys(edit).some(k=>!keys.includes(k))||!Array.isArray(edit.cameras)||edit.cameras.length>512||!Array.isArray(edit.dimensions)||edit.dimensions.length>2048||!Number.isSafeInteger(edit.nextNumber)||edit.nextNumber<1||edit.nextNumber>100000)throw Error('Invalid position schedule');
   const ids=new Set();
   for(const c of edit.cameras){
@@ -91,10 +120,14 @@ export function applyLiveEdit(current,edit,now){
   if(!edit.dimensions.every(d=>plain(d)&&point(d.a)&&point(d.b)))throw Error('Invalid dimensions');
   const sheet=edit.sheet;
   if(!plain(sheet)||!['A0','A1','A2','A3','A4'].includes(sheet.paper)||typeof sheet.ratio!=='string'||sheet.ratio!=='fit'&&!/^\d{1,5}$/.test(sheet.ratio))throw Error('Invalid sheet');
-  // Keep source geometry, frame, calibration evidence, asset references and
-  // drawing identity under publication control. A browser Save edits the plot.
-  return {...current,sequence:current.sequence+1,publishedAt:new Date(now).toISOString(),
-    project:{...current.project,cameras:edit.cameras,dimensions:edit.dimensions,nextNumber:edit.nextNumber,sheet}};
+  // Keep source geometry, frame, calibration evidence and asset references
+  // under publication control. A browser Save edits the plot, the title
+  // block and the crop of the published drawing.
+  const {project,ownerFields}=titleEdit(current,edit);
+  const {ownerFields:_,...rest}=current;
+  return {...rest,sequence:current.sequence+1,publishedAt:new Date(now).toISOString(),
+    project:{...project,cameras:edit.cameras,dimensions:edit.dimensions,nextNumber:edit.nextNumber,sheet},
+    ...(Object.keys(ownerFields).length?{ownerFields}:{})};
 }
 const signInHTML='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sightline · Venue access</title><style>body{font:16px system-ui,sans-serif;background:#151a1f;color:#dfe6ec;padding:24px;max-width:32rem;margin:12vh auto}h1{font-size:24px}p{line-height:1.55;color:#b8c6d1}a{color:#9bc6ed}</style><script defer src="/sightline/context-return.js"></script></head><body><h1>Venue access confirmed</h1><p>Returning to Sightline…</p><p><a href="/sightline/">Open Sightline</a></p></body></html>';
 export async function privateContext(request,env,{fetcher=fetch,clock=Date.now}={}){

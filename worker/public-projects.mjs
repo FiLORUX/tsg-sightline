@@ -1,5 +1,5 @@
 // Public derivatives and owner-only mutations. No list or source-file endpoint.
-import {accessIdentity,applyLiveEdit} from './private-context.mjs';
+import {accessIdentity,applyLiveEdit,OWNER_FIELDS} from './private-context.mjs';
 const OWNER='david@thast.se',ORIGIN='https://tsg.thast.live';
 const ID=/^[a-f0-9]{32}$/,ASSET=/^[a-f0-9]{64}\.(png|jpg|webp|glb)$/;
 const MIME={png:'image/png',jpg:'image/jpeg',webp:'image/webp',glb:'model/gltf-binary'};
@@ -36,7 +36,7 @@ function publicUnderlay(u){
 }
 export function publicProject(p){
   if(!p||!/^camera-plan\/[1-6]$/.test(p.format)||!number(p.content?.width,1,100000)||!number(p.content?.height,1,100000)||!number(p.pxPerMetre,.001,100000))throw Error('Invalid drawing frame');
-  const meta={production:str(p.meta?.production)||'Untitled project',venue:str(p.meta?.venue),date:str(p.meta?.date,32),revision:str(p.meta?.revision,32)||'A',author:str(p.meta?.author)};
+  const meta={production:str(p.meta?.production)||'Untitled project',venue:str(p.meta?.venue),date:str(p.meta?.date,32),revision:str(p.meta?.revision)||'A',author:str(p.meta?.author)};
   const status=['estimated','user-confirmed','verified'].includes(p.scaleEvidence?.status)?p.scaleEvidence.status:'uncalibrated';
   // Source filenames, raw CAD, chain interface data, free-form private
   // references, logo blobs and arbitrary nested attachments are excluded.
@@ -44,6 +44,25 @@ export function publicProject(p){
   return {format:p.format,meta,content:{width:p.content.width,height:p.content.height},pxPerMetre:p.pxPerMetre,calibrated,scaleEvidence:calibrated?{status,method:'Published drawing reference',source:'Published scale evidence',pxPerMetre:p.pxPerMetre}:null,
     ...publicEdit({...p,dimensions:p.dimensions||[],nextNumber:p.nextNumber||p.cameras?.length+1,sheet:p.sheet||{paper:'A3',ratio:'fit'}}),
     previs:{registration:{...pick(p.previs?.registration,'x y z rotation'),confirmed:false},target:Array.isArray(p.previs?.target)&&p.previs.target.length===3&&p.previs.target.every(v=>number(v,-1e6,1e6))?p.previs.target:[0,0,1.5]},...publicUnderlay(p.underlay),background:null,vector:null,logo:null};
+}
+// The owner's own title fields (client, sheet notes, drawing number, base
+// drawing reference) are stored in the same object as the publication, so a
+// save commits them and the plot in one conditional write, but they sit
+// beside the project under ownerFields and publicRecord never carries them.
+// Only the owner's authenticated read returns them, merged back into the
+// project as the editor holds it. A record without any has no ownerFields
+// member at all, so its stored bytes are exactly what they were before.
+function ownerFields(value){
+  const f=value?.ownerFields;
+  if(!f||typeof f!=='object'||Array.isArray(f))return {};
+  const kept=Object.fromEntries(Object.keys(OWNER_FIELDS).filter(k=>typeof f[k]==='string'&&f[k]!==''&&f[k].length<=OWNER_FIELDS[k]).map(k=>[k,f[k]]));
+  return Object.keys(kept).length?{ownerFields:kept}:{};
+}
+export function storedRecord(value,id){return {...publicRecord(value,id),...ownerFields(value)}}
+export function ownerRecord(value,id){
+  const record=publicRecord(value,id),f=ownerFields(value).ownerFields||{},p=record.project;
+  const meta={...p.meta,...Object.fromEntries(['client','notes','drawingNumber'].filter(k=>k in f).map(k=>[k,f[k]]))};
+  return {...record,project:{...p,meta,...(f.reference?{underlay:{...(p.underlay||{}),reference:f.reference}}:{})}};
 }
 // Stable public codes only. A declaration is not a completeness guarantee.
 export const GEOMETRY_LIMITATION_CODES=Object.freeze([
@@ -240,8 +259,9 @@ export async function publicContext(req,env,{fetcher=fetch,clock=Date.now}={}){
   const events=path.match(/^\/view\/project\/([a-f0-9]{32})\/events$/);
   const save=path.match(/^\/context\/admin\/project\/([a-f0-9]{32})\.json$/);
   if(!(alias||manifest||asset||events||save))return error(404,'Project not found');
-  if(save?req.method!=='PUT':req.method!=='GET')return error(405,'Method not allowed');
-  if((save||events)&&req.headers.get('Origin')!==ORIGIN)return error(403,'Origin not allowed');
+  if(save?!['GET','PUT'].includes(req.method):req.method!=='GET')return error(405,'Method not allowed');
+  const write=save&&req.method==='PUT';
+  if((write||events)&&req.headers.get('Origin')!==ORIGIN)return error(403,'Origin not allowed');
   let id=manifest?.[1]||asset?.[1]||events?.[1]||save?.[1];
   if(alias){const resolved=await resolveLegacyAlias(bucket,alias[1],env,clock);if(!resolved.id)return error(resolved.status||409,resolved.status===404?'Unregistered link':'Current publication has not been migrated');id=resolved.id}
   const result=await current(bucket,id);if(!result.obj)return error(alias?409:result.status,'Current publication unavailable');
@@ -253,13 +273,20 @@ export async function publicContext(req,env,{fetcher=fetch,clock=Date.now}={}){
     const headers={...BASE,'Content-Type':MIME[ext],'Cache-Control':'public, max-age=86400, immutable','ETag':tag(a)||'','Content-Length':String(a.size)};
     if(tag(a)&&req.headers.get('If-None-Match')===tag(a)){await drop(a);delete headers['Content-Length'];return new Response(null,{status:304,headers})}
     return new Response(a.body,{headers})}
-  if(!save&&req.headers.get('If-None-Match')===etag){await drop(o);return new Response(null,{status:304,headers:{...BASE,...versionHeaders(etag,'viewer')}})}
-  if(save){
+  const role=save?'editor':'viewer';
+  if(!write&&req.headers.get('If-None-Match')===etag){await drop(o);return new Response(null,{status:304,headers:{...BASE,...versionHeaders(etag,role)}})}
+  // The owner reads the same version as the public, with his own fields.
+  if(save&&!write){try{return response(ownerRecord(await readJSON(o,MAX_JSON),id),200,versionHeaders(etag,role))}catch{return error(503,'Invalid current publication')}}
+  if(write){
     const expected=req.headers.get('If-Match');if(!expected||expected==='*'){await drop(o);return error(428,'Current ETag required')}
     if(expected!==etag){await drop(o);return error(412,'Newer publication exists')}
     if(!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type')||'')){await drop(o);return error(415,'JSON required')}
-    let next;try{const old=publicRecord(await readJSON(o,MAX_JSON),id);const raw=await readJSON(req,MAX_JSON);
-      if(Object.keys(raw).some(k=>!['cameras','dimensions','nextNumber','sheet'].includes(k)))throw Error('Immutable source');next=publicRecord(applyLiveEdit(old,publicEdit(raw),clock()),id)
+    let next;try{const old=storedRecord(await readJSON(o,MAX_JSON),id);const raw=await readJSON(req,MAX_JSON);
+      if(!raw||typeof raw!=='object'||Object.keys(raw).some(k=>!['cameras','dimensions','nextNumber','sheet','meta','underlay'].includes(k)))throw Error('Immutable source');
+      // The title block and the underlay are checked strictly by applyLiveEdit;
+      // the plot goes through the public allowlist first, as before.
+      const {meta,underlay,...plot}=raw;
+      next=storedRecord(applyLiveEdit(old,{...publicEdit(plot),...(meta!==undefined?{meta}:{}),...(underlay!==undefined?{underlay}:{})},clock()),id)
     }catch{return error(400,'Invalid project edit')}
     const body=JSON.stringify(next);if(new TextEncoder().encode(body).byteLength>MAX_JSON)return error(413,'Project too large');
     const written=await bucket.put(key(id),body,{onlyIf:{etagMatches:o.etag},customMetadata:pubMeta(next.assets),httpMetadata:{contentType:'application/json',cacheControl:'private, no-store'}});

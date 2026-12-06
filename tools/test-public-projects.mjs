@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {publicContext,publicProject,publicRecord,legacyOwner,prepareLegacyPublication} from '../worker/public-projects.mjs';
+import {publicContext,publicProject,publicRecord,publicEdit,legacyOwner,prepareLegacyPublication} from '../worker/public-projects.mjs';
+import {applyLiveEdit} from '../worker/private-context.mjs';
 const owner='david@thast.se',issuer='https://test-team.cloudflareaccess.com',aud='test',now=1700000000000;
 const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
 const jwk=await crypto.subtle.exportKey('jwk',keys.publicKey);jwk.kid='test';jwk.alg='RS256';
@@ -71,6 +72,59 @@ assert.equal((await run(admin,'PUT','',edit,{'If-Match':'"initial"'})).status,40
 assert.equal((await run(admin,'PUT',otherToken,edit,{'If-Match':'"initial"'})).status,403);
 const results=await Promise.all([run(admin,'PUT',ownerToken,edit,{'If-Match':'"initial"'}),run(admin,'PUT',ownerToken,edit,{'If-Match':'"initial"'})]);assert.deepEqual(results.map(r=>r.status).sort(),[200,412]);assert.equal(notifications,1);const saved=results.find(r=>r.status===200);assert.equal(saved.headers.get('X-Sightline-Version'),saved.headers.get('ETag'));const version=saved.headers.get('X-Sightline-Version');const unchanged=await run(view,'GET','',undefined,{'If-None-Match':version});assert.equal(unchanged.status,304);assert.equal(unchanged.headers.get('X-Sightline-Version'),version);
 assert.equal((await run(view)).status,200);
+{
+  // Save to project carries the title block and the underlay. The public
+  // fields are published; the owner's own fields are stored beside the
+  // publication and returned only to the owner. An unchanged project stores
+  // the same bytes as before, and an older client's edit keeps them all.
+  const tid='5'.repeat(32),tview='/view/project/'+tid+'.json',tadmin='/context/admin/project/'+tid+'.json',tkey='projects/'+tid+'/latest.json';
+  const title={production:'Synthetic hall',venue:'Synthetic venue',date:'2026-01-31',revision:'T1',author:'A. Author'};
+  const seeded=JSON.stringify(publicRecord({...rec,projectId:tid,project:{...p,meta:title,underlay:{crop:{x:4,y:5,width:60,height:40}}}},tid));
+  const reset=()=>store(tkey,seeded,{visibility:'public',assets:JSON.stringify([img])},'title-0');
+  const put=async(body,token=ownerToken)=>{const r=await run(tadmin,'PUT',token,body,{'If-Match':'"'+data.get(tkey).etag+'"'});return r.status};
+  const bytes=()=>data.get(tkey).bytes.toString('utf8'),stored=()=>JSON.parse(bytes());
+  const plot={cameras:p.cameras,dimensions:[],nextNumber:2,sheet:{paper:'A2',ratio:'200'}};
+  reset();assert.equal(await put(plot),200);const plotOnly=bytes();
+  assert.equal(plotOnly,JSON.stringify(publicRecord(applyLiveEdit(JSON.parse(seeded),publicEdit(plot),now),tid)),'an edit without title fields stores what it always stored');
+  reset();assert.equal(await put({...plot,meta:{...title,client:'',notes:'',drawingNumber:''},underlay:{crop:{x:4,y:5,width:60,height:40}}}),200);
+  assert.equal(bytes(),plotOnly,'unchanged title fields store byte-identical data');
+  // Every field the owner edits.
+  const owner={client:'CLIENT A',notes:'First note\r\nSecond note',drawingNumber:'DWG-0042'};
+  const edited={production:'Edited hall',venue:'Edited venue',date:'2026-02-14',revision:'T2 · Positions moved for the second half',author:'B. Author'};
+  reset();assert.equal(await put({...plot,meta:{...edited,...owner},underlay:{crop:{x:4,y:5,width:50,height:40},reference:'ORIGINATOR · DWG NO. · DATE'}}),200);
+  assert.deepEqual(stored().project.meta,edited,'the public title fields are published, a long revision whole');
+  assert.deepEqual(stored().project.underlay,{crop:{x:4,y:5,width:50,height:40}});
+  assert.deepEqual(stored().ownerFields,{...owner,reference:'ORIGINATOR · DWG NO. · DATE'});
+  const pub=await run(tview);const pubText=await pub.text();
+  for(const secret of ['CLIENT A','First note','DWG-0042','ORIGINATOR','ownerFields'])assert(!pubText.includes(secret),'not public: '+secret);
+  assert.deepEqual(JSON.parse(pubText).project.meta,edited);
+  assert.equal((await run(tadmin)).status,401);assert.equal((await run(tadmin,'GET',otherToken)).status,403);
+  const mine=await run(tadmin,'GET',ownerToken);assert.equal(mine.status,200);assert.equal(mine.headers.get('X-Sightline-Role'),'editor');
+  assert.equal(mine.headers.get('X-Sightline-Version'),pub.headers.get('X-Sightline-Version'),'the owner reads the same version as the public');
+  const mineJson=await mine.json();
+  assert.deepEqual(mineJson.project.meta,{...edited,...owner});
+  assert.deepEqual(mineJson.project.underlay,{crop:{x:4,y:5,width:50,height:40},reference:'ORIGINATOR · DWG NO. · DATE'});
+  assert.equal('ownerFields' in mineJson,false);
+  assert.equal((await run(tadmin,'GET',ownerToken,undefined,{'If-None-Match':mine.headers.get('X-Sightline-Version')})).status,304);
+  // An older client sends the plot alone: nothing else changes.
+  const before=stored();assert.equal(await put(plot),200);
+  assert.deepEqual(stored().project.meta,before.project.meta);assert.deepEqual(stored().project.underlay,before.project.underlay);assert.deepEqual(stored().ownerFields,before.ownerFields);
+  // Emptied owner fields and crop leave no trace behind.
+  assert.equal(await put({...plot,meta:{...edited,client:'',notes:'',drawingNumber:''},underlay:{}}),200);
+  assert.equal('ownerFields' in stored(),false);assert.equal('underlay' in stored().project,false);
+  // Strict validation: refused whole, never cut short.
+  const refused=[
+    {...plot,meta:{...edited,client:'x'.repeat(257)}},{...plot,meta:{...edited,notes:'x'.repeat(4097)}},
+    {...plot,meta:{...edited,revision:'x'.repeat(257)}},{...plot,meta:{...edited,date:'x'.repeat(33)}},
+    {...plot,meta:{...edited,privateField:'SECRET'}},{...plot,meta:{production:'Only'}},{...plot,meta:{...edited,author:7}},
+    {...plot,meta:'Edited'},{...plot,meta:{...edited,reference:'In the wrong place'}},
+    {...plot,underlay:{crop:{x:0.5,y:0,width:60,height:40}}},{...plot,underlay:{crop:{x:0,y:0,width:60,height:40,extra:1}}},
+    {...plot,underlay:{crop:{x:0,y:0,width:0,height:40}}},{...plot,underlay:{reference:'x'.repeat(257)}},{...plot,underlay:{attachment:'PRIVATE'}},
+    {...plot,ownerFields:{client:'CLIENT A'}}
+  ];
+  for(const body of refused){const tag=data.get(tkey).etag;assert.equal(await put(body),400,JSON.stringify(body).slice(-80));assert.equal(data.get(tkey).etag,tag)}
+  assert.equal(await put({...plot,meta:{...edited,...owner}},otherToken),403);
+}
 const create={project:p,consent:true,token:'verified'};
 rate=false;assert.equal((await run('/view/create','POST','',create)).status,429);rate=true;
 verify=false;assert.equal((await run('/view/create','POST','',create)).status,403);verify=true;
