@@ -42,7 +42,10 @@ before anyone unloads a truck.
   and the public view carry only the cropped part. The view is bounded by a
   0.25 mm line on its edge, or on the cut where a fixed scale overflows the
   paper, and a view title stands under it: a bubble numbered 1, the document
-  type and the scale, after the NCS view title. The panel below the mount key
+  type and the scale, after the NCS view title, with the graphic scale on its
+  line. Above a band of furniture along the foot, the title stands in the
+  corner left of the band where it fits, so the drawing takes the full height
+  above the band. The panel below the mount key
   holds the numbered notes and, when filled in, the client and a reference to
   the base drawing. A revision table stands on the title block, with the
   columns Rev., Description, Date and By: the revision's code, the description

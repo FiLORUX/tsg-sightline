@@ -1611,23 +1611,28 @@
   // row that must wrap its camera numbers, and a notes field longer than
   // one note, grows in steps of half a row (lines 4 mm apart). The panel
   // abuts the title block and its revision table, so they read as one
-  // assembly. On a trusted scale the panel's first row is the scale bar,
-  // two rows (18 mm) tall, its lettering and bar 3.25 mm below the row's
-  // top, so the 10.5 mm of ink stands centred in it.
+  // assembly. The graphic scale is not in the panel: it stands on the view
+  // title's line (see VIEW_TITLE), so the band along the foot is no taller
+  // than the block and its revision table need.
   // Each key entry leads with its rig's approved pictogram, 8 by 6 mm (the
   // registry's 64 by 48 view box), 1.5 mm in from the cell's rule and 1.5 mm
   // before its label. Drawing and measuring use the same figures.
-  const PANEL = { w: 180, scale: 18, scaleInset: 3.25, row: 9, step: 4.5, line: 4, field: 9, icon: { inset: 1.5, w: 8, h: 6, gap: 1.5 } };
+  const PANEL = { w: 180, row: 9, step: 4.5, line: 4, field: 9, icon: { inset: 1.5, w: 8, h: 6, gap: 1.5 } };
   // The view title under the drawing, after the NCS / US Army A/E/C Graphics
   // Standard (R2.2 §4.2.3): an identifier bubble at the left end of a title
   // line, the title on the line, the scale under it. Millimetres on paper:
   // the title line stands gap + rise below the drawing, the bubble (12 mm
   // across) reaches drop below the line, the title is lettered at 5 mm
   // titleLift above the line and the scale at 2.5 mm scaleDrop below it,
-  // both indent from the bubble's left edge. The view boundary itself is
-  // drawn at frame (0.25 mm, the ISO 128 thin line).
+  // both indent from the bubble's left edge. On a trusted scale the graphic
+  // scale stands on the same line, as an AEC view title carries it: barGap
+  // after the longer string, its 2 mm bar barLift above the line, its
+  // figures barFigures above the line, so its ink keeps to the title's own
+  // height, and its METRES caption under the line on the scale's baseline.
+  // The view boundary itself is drawn at frame (0.25 mm, the ISO 128 thin
+  // line).
   const VIEW_TITLE = { gap: 4, rise: 6.5, drop: 6, bubble: 12, indent: 14, line: 0.5, title: 5, scale: 2.5,
-    titleLift: 1.5, scaleDrop: 4, frame: 0.25 };
+    titleLift: 1.5, scaleDrop: 4, frame: 0.25, barGap: 8, barLift: 1, barFigures: 4 };
   // The height the title takes under the drawing, reserved in the layout.
   VIEW_TITLE.height = VIEW_TITLE.gap + VIEW_TITLE.rise + VIEW_TITLE.drop; // 16.5
 
@@ -1934,31 +1939,30 @@
     return fields;
   }
 
-  // The panel's natural size: the scale bar row on a trusted scale, the
-  // key and the fields.
-  function panelSize(withScale) {
+  // The panel's natural size: the key and the fields.
+  function panelSize() {
     const key = keyLayout(), fields = panelFields();
-    const scale = withScale ? PANEL.scale : 0;
     const below = fields.reduce((sum, field) => sum + field.h, 0);
-    return { w: PANEL.w, h: scale + key.h + below, scale, key: key.h, rows: key.rows, layout: key, fields };
+    return { w: PANEL.w, h: key.h + below, key: key.h, rows: key.rows, layout: key, fields };
   }
 
   // The graphic scale at a ratio, in millimetres on the sheet: four major
   // divisions of a one, two or five multiple of metres, the largest whose
-  // majors stay within 120 mm, and a subdivided extension left of zero. The
+  // majors stay within limit (120 mm unless the view title has less room),
+  // and a subdivided extension left of zero. The
   // lead keeps the figure centred over the left end clear of whatever stands
   // left of the bar; the width runs to the right edge of the last figure.
   const tidyFigure = (value) => Number(value.toFixed(3)).toString();
-  function scaleBarSpan(ratio) {
+  function scaleBarSpan(ratio, limit = 120) {
     const majors = 4, mmPerMetre = 1000 / ratio;
-    const ideal = 120 / (majors * mmPerMetre);
+    const ideal = limit / (majors * mmPerMetre);
     const magnitude = 10 ** Math.floor(Math.log10(ideal));
     const normalised = ideal / magnitude;
     const step = (normalised >= 5 ? 5 : normalised >= 2 ? 2 : 1) * magnitude;
     const unit = step * mmPerMetre, barLength = unit * majors;
     const lead = Math.max(1.2, measureText(tidyFigure(step), 2.5) / 2 + 1);
     const width = lead + unit + barLength + measureText(tidyFigure(step * majors), 2.5) / 2;
-    return { majors, step, unit, barLength, lead, width, height: 13.5 };
+    return { majors, step, unit, barLength, lead, width };
   }
 
   // A saved ratio outside the ISO 5455 list (1:25 or 1:250 from earlier
@@ -1973,7 +1977,7 @@
   //   - The title block is 180 by 45 on the frame's bottom right corner
   //     (ISO 7200), and the revision table stands directly on it, 180 wide:
   //     a header row and the revision's row, R mm in all.
-  //   - The panel (scale bar row, mount key, fields) is 180 wide and abuts
+  //   - The panel (mount key, fields) is 180 wide and abuts
   //     the block and its table: beside them on their left where the frame
   //     is wide enough (A3 to A0), stacked on the table otherwise (A4), or,
   //     where that leaves the drawing more room, in a column on the table,
@@ -1987,15 +1991,23 @@
   //     its header and the revision, ready for the next revisions by hand.
   //     Stacked, the table is R tall and the panel stands on it.
   //   - The drawing's free area keeps 10 mm from the frame and 10 mm from
-  //     the assembly, the same clearance on every side. The view title takes
-  //     VIEW_TITLE.height (16.5 mm) at the foot of it, and the rest is the
-  //     view, the room the drawing is fitted to and centred in. The drawing
-  //     and its title are therefore centred together: the drawing stands as
-  //     far below the frame's top edge as the title's bubble stands above
-  //     the assembly's top edge (or above the frame, beside a column).
-  //   - The title stands under the drawing, or under the plan's extent
-  //     where a badge or symbol reaches below it, from the drawing's left
-  //     edge, kept inside the free area with room for its lettering.
+  //     the assembly, the same clearance on every side.
+  //   - The view title (with the graphic scale on a trusted scale) stands
+  //     under the drawing, or under the plan's extent where a badge or
+  //     symbol reaches below it, from the drawing's left edge.
+  //   - Above a band, the title stands beside the band where it fits: it
+  //     ends at least 10 mm (the gap) left of the panel and its bubble stays
+  //     10 mm clear of the frame, in the corner the band leaves free under
+  //     the drawing's left end, as a view title hangs under its view on an
+  //     AEC sheet. The view is then the whole free area, and the drawing is
+  //     centred in it, as far below the frame as above the band.
+  //   - Otherwise (beside a column, or where the band leaves no room on its
+  //     left, as on A3) the title takes VIEW_TITLE.height (16.5 mm) at the
+  //     foot of the free area, and the rest is the view, the room the
+  //     drawing is fitted to and centred in. The drawing and its title are
+  //     then centred together: the drawing stands as far below the frame's
+  //     top edge as the title's bubble stands above the assembly's top edge
+  //     (or above the frame, beside a column).
   //   - The view boundary is the drawing's edge. Where a fixed scale makes
   //     the plan overflow, the outputs cut it at the view, and the boundary
   //     is drawn on that cut, so the plotted view is always closed.
@@ -2007,7 +2019,7 @@
     // The title block's right and bottom edges are the frame itself.
     const block = { x: right - SHEET.block.w, y: bottom - SHEET.block.h, w: SHEET.block.w, h: SHEET.block.h };
     const trusted = Spatial.trusted(state.scaleEvidence, state.pxPerMetre);
-    const size = panelSize(trusted);
+    const size = panelSize();
     const table = revisionTable();
     const extent = drawingExtent();
     const inner = { x: frame.x + SHEET.clear, y: frame.y + SHEET.clear };
@@ -2030,73 +2042,115 @@
     const revisions = beside ? { x: block.x, y: band.y, w: REVISION.w, h: bandHeight - SHEET.block.h } : stacked;
     arrangements.push({ side: 'band', panel: band, revisions,
       area: { x: inner.x, y: inner.y, w: right - SHEET.clear - inner.x, h: Math.max(1, band.y - SHEET.gap - inner.y) } });
-    // The view: the free area less the title's height at its foot.
-    for (const a of arrangements) a.view = { x: a.area.x, y: a.area.y, w: a.area.w, h: Math.max(1, a.area.h - VIEW_TITLE.height) };
+    // Which arrangement, at which scale, with the view title in which place.
+    // The title first goes beside the band, in the free corner left of the
+    // panel (see sheetFor's notes); where it does not fit there, it takes its
+    // reserve at the foot of the view, as it does beside a column.
+    const first = solve(true);
+    return first.side === 'band' && !first.title.beside ? solve(false) : first;
 
-    // Drawing millimetres per drawing unit: from the ratio on a trusted scale,
-    // from the free area otherwise.
-    const fitScale = (a) => Math.min(a.view.w / extent.w, a.view.h / extent.h);
-    const atRatio = (ratio) => 1000 / (ratio * state.pxPerMetre);
-    const holds = (a, s) => fitScale(a) >= s * (1 - 1e-9);
-    const widest = arrangements.reduce((best, a) => (fitScale(a) > fitScale(best) + 1e-12 ? a : best));
-    // Between arrangements that both hold the scale, the one whose view is
-    // shaped most like the drawing: a long hall above a band along the
-    // foot, a tall studio beside the column, and the least empty paper.
-    const misfit = (a) => Math.abs(Math.log((a.view.w / a.view.h) / (extent.w / extent.h)));
-    const holding = (s) => arrangements.filter((a) => holds(a, s)).sort((a, b) => misfit(a) - misfit(b))[0];
-    const legacy = legacyRatio(setting);
-    const fixed = Number(setting) > 0 && !legacy ? Number(setting) : null;
-    let ratio = null, s, pick, fits = true;
-    if (!trusted) {
-      pick = widest;
-      s = fitScale(pick);
-    } else {
-      // The largest recommended scale at which the drawing fits either
-      // arrangement; with a fixed scale, an arrangement that holds it.
-      ratio = fixed || STANDARD_RATIOS.find((r) => holds(widest, atRatio(r))) || STANDARD_RATIOS[STANDARD_RATIOS.length - 1];
-      s = atRatio(ratio);
-      pick = holding(s) || widest;
-      fits = holds(pick, s);
+    function solve(titleBeside) {
+      // The view: the free area, less the title's height at its foot unless
+      // the title may stand beside the band.
+      const options = arrangements.map((a) => ({ ...a, view: { x: a.area.x, y: a.area.y, w: a.area.w,
+        h: Math.max(1, a.area.h - (titleBeside && a.side === 'band' ? 0 : VIEW_TITLE.height)) } }));
+
+      // Drawing millimetres per drawing unit: from the ratio on a trusted scale,
+      // from the free area otherwise.
+      const fitScale = (a) => Math.min(a.view.w / extent.w, a.view.h / extent.h);
+      const atRatio = (ratio) => 1000 / (ratio * state.pxPerMetre);
+      const holds = (a, s) => fitScale(a) >= s * (1 - 1e-9);
+      const widest = options.reduce((best, a) => (fitScale(a) > fitScale(best) + 1e-12 ? a : best));
+      // Between arrangements that both hold the scale, the one whose view is
+      // shaped most like the drawing: a long hall above a band along the
+      // foot, a tall studio beside the column, and the least empty paper.
+      const misfit = (a) => Math.abs(Math.log((a.view.w / a.view.h) / (extent.w / extent.h)));
+      const holding = (s) => options.filter((a) => holds(a, s)).sort((a, b) => misfit(a) - misfit(b))[0];
+      const legacy = legacyRatio(setting);
+      const fixed = Number(setting) > 0 && !legacy ? Number(setting) : null;
+      let ratio = null, s, pick, fits = true;
+      if (!trusted) {
+        pick = widest;
+        s = fitScale(pick);
+      } else {
+        // The largest recommended scale at which the drawing fits either
+        // arrangement; with a fixed scale, an arrangement that holds it.
+        ratio = fixed || STANDARD_RATIOS.find((r) => holds(widest, atRatio(r))) || STANDARD_RATIOS[STANDARD_RATIOS.length - 1];
+        s = atRatio(ratio);
+        pick = holding(s) || widest;
+        fits = holds(pick, s);
+      }
+      // The drawing (the crop, or the whole base drawing) is centred in the
+      // view, so its clearances match left and right, top and bottom, the
+      // title's reserve counted with the drawing where it has one. A badge or
+      // symbol beyond its edge moves it only as far as it takes to keep that
+      // annotation inside the view too; where the plan's whole extent cannot
+      // fit, the extent is centred instead. The view is as wide as the free
+      // area.
+      const v = underlayRect();
+      const centre = (start, room, vStart, vSize, eStart, eSize) => {
+        const at = start + (room - vSize * s) / 2 - vStart * s;
+        const lo = start - eStart * s, hi = start + room - (eStart + eSize) * s;
+        return lo <= hi + 1e-9 ? clamp(at, lo, Math.max(lo, hi)) : start + (room - eSize * s) / 2 - eStart * s;
+      };
+      const dx = centre(pick.area.x, pick.area.w, v.x, v.w, extent.x, extent.w);
+      const dy = centre(pick.view.y, pick.view.h, v.y, v.h, extent.y, extent.h);
+      const drawing = { x: dx + v.x * s, y: dy + v.y * s, w: v.w * s, h: v.h * s };
+      const area = pick.area, view = pick.view;
+      // The view boundary: the drawing's edge, or, where a fixed scale makes
+      // the plan overflow, the edge of the view the outputs cut it at, so the
+      // plotted view is closed on all four sides as a CAD viewport is.
+      const bx = Math.max(drawing.x, view.x), by = Math.max(drawing.y, view.y);
+      const boundary = { x: bx, y: by,
+        w: Math.max(0, Math.min(drawing.x + drawing.w, view.x + view.w) - bx), h: Math.max(0, Math.min(drawing.y + drawing.h, view.y + view.h) - by) };
+      // The view title's anchor: the title line 10.5 mm below the lower of
+      // the drawing's and the plan extent's bottom edges, held in the view
+      // where an overflowing plan runs past it. It starts at the drawing's
+      // left edge, as far left as needed to leave the strings room at the
+      // smallest height they may take, so a fixed string is never cut.
+      let base = Math.max(drawing.y + drawing.h, dy + (extent.y + extent.h) * s);
+      if (!fits) base = Math.min(base, view.y + view.h);
+      const title = viewTitleLayout({ trusted, ratio, area, boundary, base,
+        right: titleBeside && pick.side === 'band' ? pick.panel.x - SHEET.gap : area.x + area.w,
+        floor: bottom - SHEET.clear });
+      title.beside = titleBeside && pick.side === 'band' && title.fitsBeside;
+      const scaleBar = title.bar ? { x: title.barX, lineY: title.lineY, span: title.bar } : null;
+      return {
+        paper, W, H, landscape: W > H, frame, block, panel: pick.panel, revisions: pick.revisions, table, area, view, side: pick.side, size,
+        scaleBar, trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent, drawing, boundary, title
+      };
     }
-    // The drawing (the crop, or the whole base drawing) is centred in the
-    // view, so its clearances match left and right, top and bottom, the
-    // title's reserve counted with the drawing. A badge or symbol beyond its
-    // edge moves it only as far as it takes to keep that annotation inside
-    // the view too; where the plan's whole extent cannot fit, the extent is
-    // centred instead. The view is as wide as the free area.
-    const v = underlayRect();
-    const centre = (start, room, vStart, vSize, eStart, eSize) => {
-      const at = start + (room - vSize * s) / 2 - vStart * s;
-      const lo = start - eStart * s, hi = start + room - (eStart + eSize) * s;
-      return lo <= hi + 1e-9 ? clamp(at, lo, Math.max(lo, hi)) : start + (room - eSize * s) / 2 - eStart * s;
-    };
-    const dx = centre(pick.area.x, pick.area.w, v.x, v.w, extent.x, extent.w);
-    const dy = centre(pick.view.y, pick.view.h, v.y, v.h, extent.y, extent.h);
-    // The scale bar is the panel's first row, inset like the panel's text.
-    const scaleBar = trusted ? { x: pick.panel.x + 1.2, y: pick.panel.y + PANEL.scaleInset } : null;
-    const drawing = { x: dx + v.x * s, y: dy + v.y * s, w: v.w * s, h: v.h * s };
-    // The view title's anchor: the title line 10.5 mm below the lower of
-    // the drawing's and the plan extent's bottom edges, held in the view
-    // where an overflowing plan runs past it. It starts at the drawing's
-    // left edge, as far left as needed to leave both strings room at the
-    // smallest height they may take, so a fixed string is never cut.
-    const area = pick.area, view = pick.view;
-    // The view boundary: the drawing's edge, or, where a fixed scale makes
-    // the plan overflow, the edge of the view the outputs cut it at, so the
-    // plotted view is closed on all four sides as a CAD viewport is.
-    const bx = Math.max(drawing.x, view.x), by = Math.max(drawing.y, view.y);
-    const boundary = { x: bx, y: by,
-      w: Math.max(0, Math.min(drawing.x + drawing.w, view.x + view.w) - bx), h: Math.max(0, Math.min(drawing.y + drawing.h, view.y + view.h) - by) };
-    let base = Math.max(drawing.y + drawing.h, dy + (extent.y + extent.h) * s);
-    if (!fits) base = Math.min(base, view.y + view.h);
-    const lettering = Math.max(measureText(documentType(), 2.5), measureText(scaleValue({ trusted, ratio }), 2.5));
-    const room = Math.max(60, VIEW_TITLE.indent + lettering + 2);
-    const x0 = clamp(boundary.x, area.x, Math.max(area.x, area.x + area.w - room));
-    const title = { x0, base, lineY: base + VIEW_TITLE.gap + VIEW_TITLE.rise, maxW: area.x + area.w - (x0 + VIEW_TITLE.indent) - 2 };
-    return {
-      paper, W, H, landscape: W > H, frame, block, panel: pick.panel, revisions: pick.revisions, table, area, view, side: pick.side, size,
-      scaleBar, trusted, ratio, chosen: !!fixed, legacy, fits, s, dx, dy, extent, drawing, boundary, title
-    };
+  }
+
+  // The view title's geometry (see VIEW_TITLE): the bubble at x0, the
+  // strings from x0 + indent, and on a trusted scale the graphic scale on
+  // the title line after them, barGap clear of the longer string. The whole
+  // title keeps inside the room up to `right`: the bar steps down to shorter
+  // round divisions first, then the strings may shrink to their smallest
+  // height. fitsBeside says whether the full title (strings at full height,
+  // the bar at its preferred length) fits from the drawing's left edge to
+  // `right` and above `floor`, the condition for standing beside the band.
+  function viewTitleLayout({ trusted, ratio, area, boundary, base, right, floor }) {
+    const V = VIEW_TITLE;
+    const lineY = base + V.gap + V.rise;
+    const name = documentType(), scale = scaleValue({ trusted, ratio });
+    const scaleW = measureText(scale, V.scale);
+    const strings = Math.max(measureText(name, V.title), scaleW);
+    const smallest = Math.max(measureText(name, 2.5), scaleW);
+    const width = (stringsW, bar) => V.indent + stringsW + (bar ? V.barGap + bar.width : 0) + 2;
+    const preferred = trusted ? scaleBarSpan(ratio) : null;
+    let bar = preferred;
+    const room = right - area.x;
+    for (const limit of [100, 80, 60, 40, 20]) {
+      if (!bar || width(strings, bar) <= room) break;
+      bar = scaleBarSpan(ratio, limit);
+    }
+    const x0 = clamp(boundary.x, area.x, Math.max(area.x, right - Math.max(60, width(smallest, bar))));
+    const left = x0 + V.indent;
+    const maxW = Math.max(0, right - 2 - (bar ? V.barGap + bar.width : 0) - left);
+    const barX = bar ? left + Math.min(strings, maxW) + V.barGap : null;
+    const fitsBeside = Math.max(boundary.x, area.x) + width(strings, preferred) <= right + 1e-9 && lineY + V.drop <= floor + 1e-9;
+    return { x0, base, lineY, maxW, right, bar, barX, fitsBeside };
   }
 
   function sheetLayout() { return sheetFor(state.sheet.paper, state.sheet.ratio); }
@@ -3631,6 +3685,7 @@
     g.dataset.paper = layout.paper;
     g.dataset.arrangement = layout.side;
     g.dataset.ratio = layout.ratio || 'fit';
+    g.dataset.viewTitle = layout.title.beside ? 'beside-band' : 'reserved';
     const { W, H, frame } = layout;
     const right = frame.x + frame.w, bottom = frame.y + frame.h, band = SHEET.band;
     const cx = W / 2, cy = H / 2, a4 = layout.paper === 'A4';
@@ -3738,11 +3793,12 @@
     // major division without any instrument other than the eye.
     // Snapping to a one, two or five multiple guarantees a round division the
     // eye can subdivide (scaleBarSpan). The bar starts far enough in that the
-    // figure centred over its left end keeps clear of the panel's outline.
-    const { majors, step, unit, barLength, lead } = scaleBarSpan(layout.ratio), height = 2, tidy = tidyFigure;
-    const p = layout.scaleBar, zero = p.x + lead + unit, top = p.y + 4.5;
-    // The panel's first row, on white like the rest of the panel.
-    g.appendChild(create('rect', { x: layout.panel.x, y: layout.panel.y, width: layout.panel.w, height: PANEL.scale, fill: '#ffffff', stroke: 'none', 'data-sheet': 'scale-row' }));
+    // figure centred over its left end keeps clear of the strings before it.
+    // It stands on the view title's line (see VIEW_TITLE and sheetFor), so
+    // the scale is read where the view is named.
+    const { majors, step, unit, barLength, lead } = layout.scaleBar.span, height = 2, tidy = tidyFigure;
+    const p = layout.scaleBar, V = VIEW_TITLE, zero = p.x + lead + unit, top = p.lineY - V.barLift - height;
+    const figures = p.lineY - V.barFigures;
     const group = g.appendChild(create('g', { 'data-sheet': 'scale' }));
     const segment = (x, width, filled) => group.appendChild(create('rect', {
       x, y: top, width, height, fill: filled ? SHEET_INK : '#ffffff', stroke: SHEET_INK, 'stroke-width': SHEET.fine
@@ -3751,11 +3807,11 @@
     for (let i = 0; i < majors; i += 1) segment(zero + unit * i, unit, i % 2 === 1);
     sheetRect(group, { x: zero - unit, y: top, w: unit + barLength, h: height }, SHEET.thin);
 
-    sheetText(group, tidy(step), zero - unit, p.y + 3, 2.5, { anchor: 'middle' });
-    for (let i = 0; i <= majors; i += 1) sheetText(group, tidy(step * i), zero + unit * i, p.y + 3, 2.5, { anchor: 'middle' });
+    sheetText(group, tidy(step), zero - unit, figures, 2.5, { anchor: 'middle' });
+    for (let i = 0; i <= majors; i += 1) sheetText(group, tidy(step * i), zero + unit * i, figures, 2.5, { anchor: 'middle' });
     // The stated ratio is the one the sheet prints at, not the one the source
     // plot was made at, because that is the ratio a rule will be laid against.
-    sheetText(group, `METRES   1:${layout.ratio}`, zero + (barLength - unit) / 2, p.y + 11, 2.5, { anchor: 'middle' });
+    sheetText(group, `METRES   1:${layout.ratio}`, zero + (barLength - unit) / 2, p.lineY + V.scaleDrop, 2.5, { anchor: 'middle' });
   }
 
   function renderTitleBlock() {
@@ -3783,9 +3839,11 @@
   // bubble with the view's identifier, 1, on the left end of a 0.5 mm title
   // line, the document type on the line and the scale under it. The line
   // runs from the bubble at least to the view boundary's right edge, or
-  // past the longer string, inside the free area. Both strings are fixed
-  // values the layout has made room for, so they are never cut and name no
-  // field. The panel's scale bar stays the sheet's only one.
+  // past the longer string and the graphic scale, never past the room the
+  // layout gave the title (the free area, or the band's left side less the
+  // 10 mm gap). Both strings are fixed values the layout has made room for,
+  // so they are never cut and name no field. renderScaleBar draws the
+  // graphic scale on the line, the sheet's only one.
   function renderViewTitle(g, layout) {
     const t = layout.title, V = VIEW_TITLE;
     const group = g.appendChild(create('g', { 'data-sheet': 'view-title' }));
@@ -3803,8 +3861,9 @@
     name.setAttribute('data-sheet', 'view-name');
     const scale = sheetText(group, scaleValue(layout), left, t.lineY + V.scaleDrop, V.scale, { width: t.maxW, min: 2.5 });
     scale.setAttribute('data-sheet', 'view-scale');
-    const end = Math.min(layout.area.x + layout.area.w,
-      Math.max(layout.boundary.x + layout.boundary.w, left + Math.max(textWidth(name), textWidth(scale)) + 2));
+    const bar = layout.scaleBar;
+    const ink = bar ? bar.x + bar.span.width : left + Math.max(textWidth(name), textWidth(scale));
+    const end = Math.min(t.right, Math.max(layout.boundary.x + layout.boundary.w, ink + 2));
     sheetLine(group, t.x0 + V.bubble, t.lineY, end, t.lineY, V.line, { 'data-sheet': 'view-line' });
   }
 
@@ -3934,11 +3993,8 @@
   function renderPanel(g, layout) {
     const p = layout.panel, size = layout.size, plan = size.layout;
     const ruled = { x: p.x, y: p.y, w: p.w, h: p.h };
-    // The scale bar row heads the panel; renderScaleBar paints it in the
-    // layer below, so the white ground here starts under it.
-    let y = p.y + size.scale;
-    g.appendChild(create('rect', { x: p.x, y, width: p.w, height: p.y + p.h - y, fill: '#ffffff', stroke: 'none', 'data-sheet': 'panel' }));
-    if (size.scale && (plan.entries.length || size.fields.length)) sheetLine(g, p.x, y, p.x + p.w, y, SHEET.thin, { 'data-sheet': 'scale-rule' });
+    let y = p.y;
+    g.appendChild(create('rect', { x: p.x, y, width: p.w, height: p.h, fill: '#ffffff', stroke: 'none', 'data-sheet': 'panel' }));
     // Beside the block the panel runs to the frame, and the notes field
     // takes the height its content leaves.
     const spare = Math.max(0, p.h - size.h);

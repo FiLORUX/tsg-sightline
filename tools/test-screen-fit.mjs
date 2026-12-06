@@ -4,7 +4,8 @@
 // (or, in Plan only, the drawing) with an even margin, and the fit follows
 // the window, Plan only and the paper until the user zooms. The project has
 // the proportions of a stadium plan scanned with wide white margins (2400 by
-// 1600 px at 16.71 px/m, 143.6 by 95.7 m). All projects are synthetic.
+// 1600 px at 16.71 px/m, 143.6 by 95.7 m), which prints at 1:200 on A1.
+// All projects are synthetic.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -167,6 +168,7 @@ try {
     const at = `${viewport.width}x${viewport.height} ${owner ? 'owner' : 'public'}`;
     const page = await open(viewport, { owner, touch });
     let s = await screen(page);
+    assert.equal(s.ratio, '200', `${at}: the stadium-sized plan prints at 1:200 on A1`);
     chromeClear(s, at);
     fitted(s.sheet, s.plan, `${at} sheet`);
     // Plan only fits the drawing, and the sheet again when the panel returns.
@@ -209,7 +211,7 @@ try {
   await page.context().close();
 
   assert.deepEqual(errors, []);
-  console.log('Screen fit: chrome outside the plan at eight window sizes, owner and public; an even 24 px fit of the sheet and, in Plan only, of the drawing; the fit follows window, panel and paper until a zoom passed');
+  console.log('Screen fit: chrome outside the plan at eight window sizes, owner and public; an even 24 px fit of the sheet and, in Plan only, of the drawing; the fit follows window, panel and paper until a zoom; 1:200 on A1 passed');
 } finally {
   await browser.close();
   server.close();

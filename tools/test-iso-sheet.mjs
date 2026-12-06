@@ -85,7 +85,7 @@ const sheet = (page) => page.evaluate(() => {
   const frame = layer.querySelector('[data-sheet="frame"]');
   const furniture = [...document.querySelectorAll('#layer-sheet, #layer-scalebar, #layer-titleblock')];
   return {
-    paper: layer.dataset.paper, arrangement: layer.dataset.arrangement, ratio: layer.dataset.ratio,
+    paper: layer.dataset.paper, arrangement: layer.dataset.arrangement, ratio: layer.dataset.ratio, titlePlace: layer.dataset.viewTitle,
     sheet: toMm(rect(document.getElementById('sheet-rect'))), drawing: toMm(drawing),
     frame: rect(frame), frameWidth: +frame.getAttribute('stroke-width'),
     block: box(document.querySelector('#layer-titleblock [data-sheet="block"]')),
@@ -223,16 +223,28 @@ async function checkViewTitle(page, label) {
         ? { x: s.frame.x + 10, y: s.frame.y + 10, w: s.frame.w - 20, h: assemblyTop - 10 - (s.frame.y + 10) }
         : { x: s.frame.x + 10, y: s.frame.y + 10, w: s.block.x - 10 - (s.frame.x + 10), h: s.frame.h - 20 };
       // The boundary is the drawing's edge; where the plan overflows, it is
-      // the view the outputs cut the plan at (the free area less 16.5 mm),
-      // closed on all four sides.
-      const view = { ...area, h: area.h - 16.5 };
+      // the view the outputs cut the plan at, closed on all four sides: the
+      // free area less 16.5 mm where the title has its reserve, the whole
+      // free area where it stands beside the band.
+      const beside = s.titlePlace === 'beside-band';
+      assert.ok(beside ? s.arrangement === 'band' : s.titlePlace === 'reserved', at + ' view title placement recorded');
+      const view = beside ? { ...area } : { ...area, h: area.h - 16.5 };
+      // Beside the band, the title keeps 10 mm from the panel and the frame.
+      const room = beside ? { x: area.x, y: area.y, w: s.panel.x - 10 - area.x, h: s.frame.y + s.frame.h - 10 - area.y } : area;
       const x0 = Math.max(s.viewport.x, view.x), y0 = Math.max(s.viewport.y, view.y);
       const bound = { x: x0, y: y0, w: Math.min(s.viewport.x + s.viewport.w, view.x + view.w) - x0, h: Math.min(s.viewport.y + s.viewport.h, view.y + view.h) - y0 };
       if (fits) for (const k of ['x', 'y', 'w', 'h']) near(bound[k], s.viewport[k], 1e-3, `${at} a fitting drawing lies in the view (${k})`);
       for (const k of ['x', 'y', 'w', 'h']) near(s.viewFrame[k], bound[k], 1e-3, `${at} view boundary on the drawing's edge or the cut (${k})`);
       assert.ok(s.viewFrame.w > 0 && s.viewFrame.h > 0, at + ' view boundary closed');
-      assert.ok(inside(s.viewTitle, area), at + ' view title inside the free area');
+      assert.ok(inside(s.viewTitle, room), at + ' view title inside its room');
       for (const part of ['block', 'panel', 'revisions']) assert.ok(!intersects(s.viewTitle, s[part]), `${at} view title clear of the ${part}`);
+      // On a trusted scale the graphic scale stands on the title's line,
+      // right of the bubble, within the title's height and its room.
+      if (s.scale) {
+        assert.ok(s.scale.x >= s.viewBubble.cx + s.viewBubble.r && s.scale.y >= s.viewBubble.cy - 6.5 - 0.15 && s.scale.y + s.scale.h <= s.viewBubble.cy + 6 + 1e-3, at + ' scale bar on the view title line');
+        assert.ok(inside(s.scale, room), at + ' scale bar inside the title\'s room');
+        for (const part of ['block', 'panel', 'revisions']) assert.ok(!intersects(s.scale, s[part]), `${at} scale bar clear of the ${part}`);
+      }
       if (fits) assert.ok(s.viewTitle.y >= s.drawing.y + s.drawing.h + 4 - 1e-3, at + ' view title 4 mm under the plan');
     }
   }
@@ -262,13 +274,15 @@ try {
   assert.deepEqual(offered, SCALES, 'recommended scales only');
   assert.deepEqual(await page.locator('#sheet-paper option').evaluateAll((n) => n.map((o) => o.value)), ['A4', 'A3', 'A2', 'A1', 'A0'], 'A-formats only');
 
-  // The live plan's proportions, uncropped, on A1, Fit to paper: 1:500,
-  // above the band. At 1:200 the drawing is 478.6 mm tall, and the view
-  // the 16.5 mm view title leaves under it is 474.5 mm.
+  // The live plan's proportions, uncropped, on A1, Fit to paper: 1:200,
+  // above the band. At 1:200 the drawing is 478.6 mm tall; the band of the
+  // block and its revision table is 63 mm, and the view title stands beside
+  // it, so the view is the whole 491 mm of free area.
   let s = await sheet(page);
-  assert.equal(s.ratio, '500', 'A1 fit prints at 1:500');
-  assert.match(await readout(page), /^Prints at 1:500 on A1 landscape, 841 by 594 mm\./);
-  assert.match(await readout(page), /Base drawing prints at 212 ppi at this scale; 300 ppi or a vector drawing is needed for a sharp print\./);
+  assert.equal(s.ratio, '200', 'A1 fit prints at 1:200');
+  assert.equal(s.titlePlace, 'beside-band', 'A1 view title beside the band');
+  near(s.panel.h, 63, 1e-6, 'A1 band no taller than the block and its revision table');
+  assert.match(await readout(page), /^Prints at 1:200 on A1 landscape, 841 by 594 mm\./);
 
   // Every A-format: ISO 216 size and orientation, ISO 5457 borders and frame,
   // ISO 7200 title block in the bottom right corner, nothing on the drawing.
@@ -318,14 +332,17 @@ try {
       near(s.panel.y, s.revisions.y, 1e-6, paper + ' panel and revision table level at the top');
       near(s.panel.h % 9, 0, 1e-6, paper + ' band height on the block\'s 9 mm grid');
       assert.ok(s.panel.h >= 45 + 18 - 1e-6, paper + ' band holds the block, the header and the revision');
-      assert.ok(s.scale.y >= s.panel.y && s.scale.y + s.scale.h <= s.panel.y + 18 && s.scale.x >= s.panel.x + 1.2 - 1e-6, paper + ' scale bar is the panel\'s first row');
+      assert.ok(!intersects(s.scale, s.panel), paper + ' scale bar not in the panel');
     }
     // The drawing and its view title are centred together: the drawing
     // stands as far below the frame as the title's bubble stands above the
-    // furniture's top edge (or above the frame, beside a column).
+    // furniture's top edge (or above the frame, beside a column). With the
+    // title beside the band, the drawing alone is centred between the frame
+    // and the band.
     const assemblyTop = Math.min(s.panel.y, s.block.y, s.revisions.y);
     const below = s.arrangement === 'band' ? assemblyTop : s.frame.y + s.frame.h;
-    near(s.viewport.y - s.frame.y, below - (s.viewTitle.y + s.viewTitle.h), 1e-3, paper + ' equal clearance above the drawing and below its title');
+    if (s.titlePlace === 'beside-band') near(s.viewport.y - s.frame.y, assemblyTop - (s.viewport.y + s.viewport.h), 1e-3, paper + ' equal clearance above and below the drawing');
+    else near(s.viewport.y - s.frame.y, below - (s.viewTitle.y + s.viewTitle.h), 1e-3, paper + ' equal clearance above the drawing and below its title');
     assert.ok(s.viewport.y - s.frame.y >= 10 - 1e-6, paper + ' at least 10 mm from the frame');
     // The size designation stands in the bottom border's outer 5 mm, 7 mm
     // clear of the numerals sideways. The tool line and its mark stand in
@@ -443,8 +460,8 @@ try {
   logoChecks(s, 'A1');
   assert.ok(inside(s.logoBox, s.block), 'logo inside the title block');
 
-  // On A4 the panel starts at the frame: at 1:5000 the scale bar's leftmost
-  // figure ("100") still keeps clear of the frame line's inner edge.
+  // On A4 at 1:5000 the scale bar's leftmost figure ("100") keeps clear of
+  // the frame line's inner edge, and the panel's notes do too.
   await page.locator('#sheet-paper').selectOption('A4');
   await page.locator('#sheet-ratio').selectOption('5000');
   s = await sheet(page);
@@ -455,7 +472,7 @@ try {
   // A fixed scale that does not fit names the smallest sheet that does.
   await page.locator('#sheet-paper').selectOption('A3');
   await page.locator('#sheet-ratio').selectOption('200');
-  assert.match(await readout(page), /Does not fit A3 at 1:200; smallest sheet that fits: A0\./);
+  assert.match(await readout(page), /Does not fit A3 at 1:200; smallest sheet that fits: A1\./);
   // Its output cuts the plan at the frame's free area, clear of the title
   // block and the panel, instead of running under them and off the paper.
   const over = await download(page, 'action-export-svg');
@@ -497,11 +514,11 @@ try {
   const svg = await download(page, 'action-export-svg');
   assert.match(svg, /<svg[^>]* width="841mm"/); assert.match(svg, /<svg[^>]* height="594mm"/);
   assert.match(svg, /viewBox="0 0 841 594"/);
-  assert.match(svg, /aria-label="1:500 · REF\. SPAN"/, 'Scale field holds the ratio under its caption');
+  assert.match(svg, /aria-label="1:200 · REF\. SPAN"/, 'Scale field holds the ratio under its caption');
   // The view boundary and the view title travel with the file.
   assert.match(svg, /<g id="layer-viewframe"[^>]*>.*?data-sheet="view-frame"/s, 'the export carries the view boundary');
   assert.match(svg, /data-sheet="view-title"/, 'the export carries the view title');
-  assert.equal((svg.match(/aria-label="1:500 · REF\. SPAN"/g) || []).length, 2, 'the Scale value in the block and in the view title');
+  assert.equal((svg.match(/aria-label="1:200 · REF\. SPAN"/g) || []).length, 2, 'the Scale value in the block and in the view title');
   assert.match(svg, /clip-path="url\(#drawing-clip\)"/, 'coverage clipped to the drawing');
   assert.match(svg, /^<svg[^>]*><!-- Sheet lettering: Hershey Simplex Roman, after Dr\. A\. V\. Hershey, U\. S\. National Bureau of Standards \(NBS\); data format by James Hurt, Cognition, Inc\. -->/, 'the file credits the lettering');
   const furnitureText = await page.evaluate((text) => {
@@ -587,7 +604,7 @@ try {
   assert.equal(await legacy.locator('#sheet-ratio').inputValue(), '250', 'saved ratio shown');
   assert.equal(await legacy.locator('#sheet-ratio option[value="250"]').textContent(), '1:250 (saved; not an ISO 5455 scale, prints as Fit to paper)');
   assert.equal(await legacy.locator('#sheet-ratio option[value="250"]').isDisabled(), true);
-  assert.equal((await sheet(legacy)).ratio, '500', 'legacy ratio printed as Fit to paper');
+  assert.equal((await sheet(legacy)).ratio, '200', 'legacy ratio printed as Fit to paper');
   assert.equal(JSON.parse(await download(legacy, 'action-save-project')).sheet.ratio, '250', 'saved ratio not rewritten');
   await legacy.locator('#sheet-ratio').selectOption('500');
   assert.equal(await legacy.locator('#sheet-ratio option[value="250"]').count(), 0, 'legacy entry gone after a choice');
@@ -696,6 +713,8 @@ try {
     return {
       ratio: document.getElementById('layer-sheet').dataset.ratio,
       arrangement: document.getElementById('layer-sheet').dataset.arrangement,
+      titlePlace: document.getElementById('layer-sheet').dataset.viewTitle,
+      lineY: +document.querySelector('#layer-titleblock [data-sheet="view-bubble"]').getAttribute('cy'),
       viewport: { x: (v.x - m.e) / m.a, y: (v.y - m.f) / m.d, w: v.w / m.a, h: v.h / m.d },
       frame: attr(document.querySelector('#layer-sheet [data-sheet="frame"]')),
       block: box(document.querySelector('#layer-titleblock [data-sheet="block"]')),
@@ -878,9 +897,10 @@ try {
   // block, the scale bar outboard, the graduation on the grid band.
   // The ruled panel starts at the key; a scale bar at its head adds its
   // 12 mm and the 5 mm above the key.
-  // The view: the free area less the view title's 16.5 mm at its foot.
+  // The view: the free area, less the view title's 16.5 mm at its foot
+  // unless the title stands beside the band.
   const freeArea = (a) => {
-    const top = Math.min(a.block.y, a.panel.y) - 10 - 16.5;
+    const top = Math.min(a.block.y, a.panel.y) - 10 - (a.titlePlace === 'beside-band' ? 0 : 16.5);
     return { x: a.frame.x + 10, y: a.frame.y + 10, r: a.frame.x + a.frame.w - 10, b: top };
   };
   const STANDARD = [20, 50, 100, 200, 500, 1000, 2000, 5000];
@@ -897,8 +917,9 @@ try {
     near(a.panel.y + a.panel.h, a.frame.y + a.frame.h, 1e-6, paper + ' panel stands on the frame');
     assert.equal(a.outline, 0.7, paper + ' panel outline at the frame weight');
     assert.ok(a.graduation.every((x) => x >= 10 - 1e-9 && x <= 15 + 1e-9) && a.graduation.includes(15), paper + ' graduation at x 10 to 15');
-    assert.ok(a.scale.x >= a.panel.x + 1.2 - 1e-6 && a.scale.x + a.scale.w <= a.panel.x + a.panel.w - 1.2 && a.scale.y >= a.panel.y && a.scale.y + a.scale.h <= a.panel.y + 18 && a.panel.y + 18 <= a.key.y + 1e-6,
-      paper + ' scale bar in the panel\'s first row, above the key');
+    assert.ok(a.scale.y >= a.lineY - 6.5 - 0.15 && a.scale.y + a.scale.h <= a.lineY + 6 + 1e-3, paper + ' scale bar on the view title line');
+    if (a.titlePlace === 'beside-band') assert.ok(a.scale.x + a.scale.w <= a.panel.x - 10 + 1e-6, paper + ' scale bar 10 mm clear of the panel');
+    near(a.key.y, a.panel.y, 1e-6, paper + ' the key heads the panel');
   }
   await checkViewTitle(hall, 'cropped');
   await hall.locator('#sheet-paper').selectOption('A3');
