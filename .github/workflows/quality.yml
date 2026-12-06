@@ -43,5 +43,6 @@ jobs:
           node tools/test-crane-sheet.mjs
           node tools/test-iso-sheet.mjs
           node tools/test-title-fields.mjs
+          node tools/test-live-notes.mjs
           node tools/test-base-swap.mjs
           node tools/render-og.mjs

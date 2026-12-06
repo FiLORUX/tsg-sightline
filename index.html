@@ -7743,7 +7743,7 @@
     document.querySelector('.workspace').classList.toggle('public-viewer',Boolean(l&&l.role!=='editor'));
     el('action-publish').disabled=Boolean(l||state.privateContextLoaded||state.sharedContext&&state.sharedContext.status!=='missing');
     if(!l){el('action-save-project').textContent='Save local';applyViewerControls();return}
-    const dirty=isDirty(l)||detectionPending(l),stateLabel=l.status==='conflict'?'Local draft · update available':l.status==='offline'?'Offline · last checked '+new Date(l.checked||Date.now()).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):l.status==='saving'?'Saving…':l.status==='syncing'||!ownerReady(l)?'Updating…':dirty?'Unsaved changes':'Current';
+    const dirty=isDirty(l)||detectionPending(l),stateLabel=l.status==='conflict'?'Local draft · update available':l.status==='offline'?'Offline · last checked '+new Date(l.checked||Date.now()).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):l.status==='saving'||l.saveQueued?'Saving…':l.status==='syncing'||!ownerReady(l)?'Updating…':dirty?'Unsaved changes':'Current';
     bar.dataset.state=l.status;el('live-indicator').textContent=(l.revision||'Project')+' · '+(l.sequence||'')+' · '+stateLabel;
     el('live-save').hidden=l.role!=='editor';el('live-save').disabled=!dirty||l.busy||l.status==='conflict'||l.status==='offline'||!canSave(l)||!ownerReady(l);
     el('live-owner').hidden=l.role==='editor';el('live-fork').hidden=l.role==='editor'&& !dirty;
@@ -7861,14 +7861,32 @@
       l.forceLatest=force;l.status='syncing';updateLiveStatus();
       await applyPublication(l,record,res,{owner,same:record.sequence===l.sequence});
     }catch(err){if(state.live===l){l.forceLatest=false;if(l.status!=='conflict')l.status='offline'}}
-    finally{if(state.live===l){l.busy=false;updateLiveStatus();const again=l.needsRefresh;l.needsRefresh=false;scheduleLiveCheck(l,again?50:undefined)}}
+    finally{if(state.live===l){l.busy=false;updateLiveStatus();const again=l.needsRefresh;l.needsRefresh=false;scheduleLiveCheck(l,again?50:undefined);runQueuedSave(l)}}
+  }
+  // Save to project can be pressed while the editor is busy: a read of the
+  // publication is under way (the window regaining focus starts one, so the
+  // first click into the window often meets it), or an earlier save is
+  // still in flight. The press is kept and carried out as soon as that work
+  // is done, never dropped, so what the owner typed is sent or he is told
+  // why it was not. The save that runs then reads the fields as they are,
+  // and the version check still refuses it if a newer publication came in.
+  // A session that lost its editor role meanwhile, or whose own fields are
+  // still unread, is told so rather than asked again in a loop.
+  function runQueuedSave(l){
+    if(state.live!==l||!l.saveQueued||l.busy)return;
+    l.saveQueued=false;updateLiveStatus();
+    if(l.role!=='editor'){showHint('Not saved: sign in again to save your draft.',true,5000);return}
+    if(!ownerReady(l)){showHint('Not saved: the project is still updating. Save again.',true,5000);return}
+    void saveLive();
   }
   async function saveLive(){
     const l=state.live;if(!l)return;
     if(l.role!=='editor'){await saveProject(true);return}
-    if(l.busy||l.status==='conflict'||l.status==='offline')return;
+    if(l.busy){l.saveQueued=true;updateLiveStatus();return}
+    if(l.status==='conflict'){showHint('Not saved: a newer publication exists. Export your draft, then load the latest.',true,5000);return}
+    if(l.status==='offline'){showHint('Not saved: the project could not be reached. Retry, then save again.',true,5000);return}
     if(!canSave(l)){showHint('Source drawing or scale changed locally. Export a copy; publish the revised source separately.',true,5000);return}
-    if(!ownerReady(l)){void refreshLive(l);return}
+    if(!ownerReady(l)){l.saveQueued=true;void refreshLive(l);return}
     const pending=detectionPending(l);
     if(editSignature()===l.baseline&&!pending)return;
     const edit=editablePlot(pending),tooLong=liveTooLong(edit);if(tooLong){showHint(tooLong,true,5000);return}
@@ -7891,7 +7909,7 @@
       if(edit.meta.author.trim())rememberAuthor(edit.meta.author.trim());
       showHint('Saved to shared project',true,1800);
     }catch{if(state.live===l)l.status='offline'}
-    finally{if(state.live===l){l.busy=false;updateLiveStatus();scheduleLiveCheck(l,100)}}
+    finally{if(state.live===l){l.busy=false;updateLiveStatus();scheduleLiveCheck(l,100);runQueuedSave(l)}}
   }
   async function ensureLiveGeometry(){
     const l=state.live,a=l?.assets?.geometry;if(!a||l.loadedGeometry===a.name||l.geometryLoading||!previs.loadPublishedModel)return;
